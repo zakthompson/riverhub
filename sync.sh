@@ -22,6 +22,7 @@ watchexec -r \
     --filter="protect backend/lib/rfid/venv/" \
     --filter="protect backend/lib/rfid/__pycache__/" \
     --filter="protect backend/card-mappings.json" \
+    --filter="protect backend/settings.json" \
     --filter="protect frontend/node_modules/" \
     --filter="protect frontend/dist/" \
     --filter="protect frontend/.vite/" \
@@ -34,4 +35,5 @@ watchexec -r \
     --exclude=.DS_Store \
     --exclude=.env \
     --exclude=backend/card-mappings.json \
+    --exclude=backend/settings.json \
     ./ rpi:/home/river/riverhub/'
