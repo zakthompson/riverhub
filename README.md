@@ -6,15 +6,15 @@ Tap an RFID card, and RiverHub reads the playlist URL, plays it on a Sonos speak
 
 ## Project Status
 
-**Current Phase:** Phase 3 Complete ✅ - Pure Python Backend
+**Current Phase:** MVP complete ✅
 - ✅ Pure Python backend with FastAPI
 - ✅ Python RFID service (direct import, no subprocess)
 - ✅ Sonos integration with SoCo library (real-time state polling)
 - ✅ WebSocket communication (backend ↔ frontend)
 - ✅ HTTP API for cards and favorites
 - ✅ Universal development script (Pi + dev machine)
-
-**Next Phase:** Phase 4 - Media Controls UI
+- ✅ Media controls and clock UI
+- ✅ Kiosk deployment, speaker outage detection and recovery
 
 ## Quick Start
 
@@ -151,16 +151,17 @@ This allows manual testing with real RFID cards without constant committing/pull
 - Real-time Sonos state polling (1.5 second updates)
 - WebSocket bidirectional communication
 - Card read broadcasts to frontend
-- Card writing via web interface
+- Card writing via WebSocket (`write_request`; no UI yet)
 - HTTP API for cards and favorites
 - Sonos status display in UI
 - Auto-reconnection with backoff
 - Universal development script (Pi + dev machine)
 - Hot reload with uvicorn
 
+- Touch media controls and playful clock
+- Speaker outage detection with automatic reconnection
+
 ### Planned 🚧
-- Enhanced media playback controls
-- Playful clock UI
 - Card management UI
 
 ## Development Workflow
@@ -198,10 +199,11 @@ npm run build
 ```bash
 cd backend
 python3 -m py_compile main.py services/*.py  # Syntax check
-venv/bin/python -m pytest                     # Run tests (when added)
+venv/bin/python -m pip install -r requirements-dev.txt
+venv/bin/python -m pytest
 ```
 
-Pre-commit hooks enforce these checks automatically.
+Pre-commit hooks enforce the frontend lint, format and type checks. Run the backend tests yourself.
 
 ## Configuration
 
@@ -216,10 +218,15 @@ STATIC_FILES=../frontend/dist    # Frontend build directory
 # RFID Configuration
 RFID_MODE=mock                    # 'mock' or 'real' (auto-set by dev.sh)
 RFID_POLL_INTERVAL=0.5            # Card polling interval (seconds)
-RFID_DEBOUNCE_SECONDS=2.0         # Debounce duplicate reads
+RFID_REMOVAL_SECONDS=2.0          # Unseen this long = card was lifted
 
 # Sonos Configuration
 SONOS_SPEAKER_NAME=Bedroom        # Configure your Sonos speaker name
+SONOS_POLL_INTERVAL=1.5           # Seconds between state polls
+SONOS_REQUEST_TIMEOUT=5.0         # Seconds before a speaker request fails
+SONOS_FAILURE_THRESHOLD=2         # Failed polls before "unreachable"
+SONOS_RECONNECT_INTERVAL=5.0      # Seconds between reconnect attempts
+SONOS_WAKE_ON_LAN=true            # Try to wake an unreachable speaker
 
 # Card Mappings
 CARD_MAPPINGS_FILE=card-mappings.json
@@ -249,7 +256,6 @@ riverhub/
 │   ├── lib/
 │   │   └── rfid/                 # RFID hardware code
 │   │       ├── reader.py         # Hardware abstraction
-│   │       ├── config.py         # RFID configuration
 │   │       └── requirements-pi.txt   # Pi-specific deps
 │   ├── requirements.txt          # Python dependencies
 │   ├── card-mappings.json        # Card configuration data
@@ -258,7 +264,7 @@ riverhub/
 │
 ├── frontend/                     # React frontend
 │   ├── src/
-│   │   ├── hooks/                # useWebSocket, useSonosState
+│   │   ├── hooks/                # useSonosState, useOptimisticValue
 │   │   ├── services/             # WebSocket client
 │   │   ├── types/                # TypeScript types
 │   │   └── App.tsx
@@ -325,6 +331,17 @@ Common issues:
 2. Ensure Pi and Sonos are on the same network
 3. Check backend logs for discovery errors
 4. Visit http://localhost:8765/health to see Sonos connection status
+
+### Speaker keeps dropping off the network
+
+While the speaker is unreachable the screen shows the clock with a small
+crossed-out speaker in the corner, and tapped cards do nothing. Cards work again,
+including the last one played, as soon as the icon disappears.
+
+See when and for how long it happened:
+```bash
+sudo journalctl -u riverhub | grep -E "Lost contact|Connected to"
+```
 
 ### RFID not working on Pi
 

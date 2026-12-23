@@ -22,15 +22,22 @@ if [ ! -d "venv" ]; then
     python3 -m venv venv
 fi
 
-echo "📦 Installing Python dependencies..."
 source venv/bin/activate
-pip install -q --upgrade pip
-pip install -q -r requirements.txt
 
-# Check if running on Raspberry Pi
+# Install dependencies only when they change, so that starting up never depends
+# on the internet being available
+install_if_changed() {
+    local requirements="$1" stamp="$2"
+    if [ ! -f "$stamp" ] || [ "$requirements" -nt "$stamp" ]; then
+        echo "📦 Installing $requirements..."
+        pip install -q -r "$requirements"
+        touch "$stamp"
+    fi
+}
+
+install_if_changed requirements.txt venv/.deps_installed
 if grep -q "Raspberry Pi" /proc/device-tree/model 2>/dev/null; then
-    echo "🍓 Raspberry Pi detected, installing Pi-specific dependencies..."
-    pip install -q -r lib/rfid/requirements-pi.txt || true
+    install_if_changed lib/rfid/requirements-pi.txt venv/.deps_pi_installed
 fi
 
 # Set production environment
