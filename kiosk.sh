@@ -7,13 +7,10 @@ URL="http://localhost:8765"
 
 # Wait for backend to be ready
 echo "⏳ Waiting for RiverHub backend..."
-for i in {1..30}; do
-    if curl -s "$URL/health" > /dev/null 2>&1; then
-        echo "✅ Backend is ready!"
-        break
-    fi
+until curl -sf --max-time 5 "$URL/health" > /dev/null; do
     sleep 1
 done
+echo "✅ Backend is ready!"
 
 # Disable screen blanking and power management
 xset s off

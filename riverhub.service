@@ -1,6 +1,6 @@
 [Unit]
 Description=RiverHub Backend Service
-After=network.target
+After=network-online.target
 Wants=network-online.target
 
 [Service]

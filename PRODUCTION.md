@@ -50,7 +50,7 @@ SONOS_SPEAKER_NAME=Bedroom    # Change to your speaker's name
 # RFID Configuration
 RFID_MODE=real                 # Use real RFID hardware
 RFID_POLL_INTERVAL=0.5
-RFID_DEBOUNCE_SECONDS=2.0
+RFID_REMOVAL_SECONDS=2.0
 
 # Server
 PORT=8765
@@ -176,7 +176,6 @@ The kiosk script disables screen blanking, but you may also need to:
 1. Check RFID hardware connection (GPIO pins, SPI enabled)
 2. Verify SPI is enabled: `sudo raspi-config` → Interface Options → SPI
 3. Check logs for RFID errors: `sudo journalctl -u riverhub -f`
-4. Test RFID directly: `cd backend && python3 lib/rfid/reader.py`
 
 ## Updating the Application
 

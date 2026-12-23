@@ -1,9 +1,13 @@
 import logging
+import threading
 import time
 from abc import ABC, abstractmethod
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+WRITE_TIMEOUT_SECONDS = 10.0
+WRITE_RETRY_SECONDS = 0.1
 
 
 class RFIDReaderInterface(ABC):
@@ -40,22 +44,23 @@ class RealRFIDReader(RFIDReaderInterface):
         """Read RFID card using read_no_block for non-blocking operation"""
         try:
             card_id, text = self.reader.read_no_block()
-            if card_id and text:
-                return (str(card_id), text.strip())
-            return None
+            # The ID alone identifies a card; its text is often unreadable or blank
+            return (str(card_id), (text or "").strip()) if card_id else None
         except Exception as e:
             logger.error(f"Error reading RFID card: {e}")
             return None
 
     def write_card(self, data: str) -> bool:
-        """Write data to RFID card"""
+        """Write data to whichever card is presented before the timeout"""
+        deadline = time.monotonic() + WRITE_TIMEOUT_SECONDS
         try:
-            import RPi.GPIO as GPIO
-
-            self.reader.write(data)
-            GPIO.cleanup()
-            logger.info(f"Successfully wrote data to card: {data}")
-            return True
+            while time.monotonic() < deadline:
+                card_id, _ = self.reader.write_no_block(data)
+                if card_id:
+                    return True
+                time.sleep(WRITE_RETRY_SECONDS)
+            logger.warning("No card presented for writing")
+            return False
         except Exception as e:
             logger.error(f"Error writing to RFID card: {e}")
             return False
@@ -104,56 +109,51 @@ class MockRFIDReader(RFIDReaderInterface):
 
 class RFIDReader:
     """
-    Main RFID reader class with debouncing and mode selection.
+    Reports each card once when it is tapped, however long it then stays put.
     """
 
-    def __init__(self, mode: str = "real", poll_interval: float = 0.5, debounce_seconds: float = 2.0):
-        self.poll_interval = poll_interval
-        self.debounce_seconds = debounce_seconds
-        self.last_card_id: Optional[str] = None
-        self.last_read_time: float = 0
-
-        # Initialize the appropriate reader implementation
-        if mode == "mock":
-            self.implementation: RFIDReaderInterface = MockRFIDReader()
-        else:
-            self.implementation: RFIDReaderInterface = RealRFIDReader()
+    def __init__(self, mode: str = "real", removal_seconds: float = 2.0):
+        self.removal_seconds = removal_seconds
+        self.present_card_id: Optional[str] = None
+        self.missing_since: Optional[float] = None
+        # Polling and writing share one SPI bus
+        self.lock = threading.Lock()
+        self.implementation: RFIDReaderInterface = (
+            MockRFIDReader() if mode == "mock" else RealRFIDReader()
+        )
 
     def read_card(self) -> Optional[tuple[str, str]]:
-        """
-        Read RFID card with debouncing.
-        Returns (card_id, data) tuple if a new card is read, None otherwise.
-        """
-        result = self.implementation.read_card()
+        """Return (card_id, data) if a card was just tapped, None otherwise."""
+        with self.lock:
+            result = self.implementation.read_card()
 
-        if result is None:
+        if not self._is_new_tap(result[0] if result else None):
             return None
-
-        card_id, data = result
-
-        # Apply debouncing
-        if self.should_read(card_id):
-            return (card_id, data)
-
-        return None
+        return result
 
     def write_card(self, data: str) -> bool:
         """Write data to RFID card"""
-        return self.implementation.write_card(data)
+        with self.lock:
+            return self.implementation.write_card(data)
 
-    def should_read(self, card_id: str) -> bool:
+    def _is_new_tap(self, card_id: Optional[str]) -> bool:
         """
-        Check if we should process this card read (debouncing logic).
-        Prevents duplicate reads of the same card within debounce_seconds.
+        A resting card is missed by some polls, so it only counts as lifted once
+        unseen for removal_seconds. That is timed from the first missed poll, not
+        the last sighting, because polling pauses while a tap is being handled.
         """
-        current_time = time.time()
+        now = time.monotonic()
 
-        if card_id == self.last_card_id:
-            time_since_last = current_time - self.last_read_time
-            if time_since_last < self.debounce_seconds:
-                logger.debug(f"Debouncing card {card_id} (last read {time_since_last:.1f}s ago)")
-                return False
+        if card_id is None:
+            if self.missing_since is None:
+                self.missing_since = now
+            return False
 
-        self.last_card_id = card_id
-        self.last_read_time = current_time
-        return True
+        was_lifted = (
+            self.missing_since is not None
+            and now - self.missing_since >= self.removal_seconds
+        )
+        is_new = card_id != self.present_card_id or was_lifted
+        self.present_card_id = card_id
+        self.missing_since = None
+        return is_new

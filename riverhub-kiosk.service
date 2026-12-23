@@ -1,6 +1,6 @@
 [Unit]
 Description=RiverHub Kiosk Mode (Chromium Fullscreen)
-After=graphical.target
+After=graphical.target riverhub.service
 Requires=riverhub.service
 
 [Service]
@@ -8,7 +8,7 @@ Type=simple
 User=INSTALL_USER
 Group=INSTALL_USER
 ExecStart=INSTALL_PATH/kiosk.sh
-Restart=on-failure
+Restart=always
 RestartSec=5
 Environment="DISPLAY=:0"
 Environment="XAUTHORITY=/home/INSTALL_USER/.Xauthority"

@@ -42,26 +42,16 @@ if [ ! -f .env ]; then
     echo "⚠️  Please edit backend/.env to configure your Sonos speaker name"
 fi
 
-# Update service files with correct path and user
-echo ""
-echo "📝 Updating systemd service files..."
-INSTALL_PATH="$SCRIPT_DIR"
-INSTALL_USER="$USER"
-
-echo "   Install path: $INSTALL_PATH"
-echo "   Running as user: $INSTALL_USER"
-
-sed -i "s|INSTALL_PATH|$INSTALL_PATH|g" "$SCRIPT_DIR/riverhub.service"
-sed -i "s|INSTALL_USER|$INSTALL_USER|g" "$SCRIPT_DIR/riverhub.service"
-
-sed -i "s|INSTALL_PATH|$INSTALL_PATH|g" "$SCRIPT_DIR/riverhub-kiosk.service"
-sed -i "s|INSTALL_USER|$INSTALL_USER|g" "$SCRIPT_DIR/riverhub-kiosk.service"
-
-# Install systemd services
+# Install systemd services, filling in the path and user
 echo ""
 echo "🔧 Installing systemd services..."
-sudo cp "$SCRIPT_DIR/riverhub.service" /etc/systemd/system/
-sudo cp "$SCRIPT_DIR/riverhub-kiosk.service" /etc/systemd/system/
+echo "   Install path: $SCRIPT_DIR"
+echo "   Running as user: $USER"
+
+for service in riverhub.service riverhub-kiosk.service; do
+    sed -e "s|INSTALL_PATH|$SCRIPT_DIR|g" -e "s|INSTALL_USER|$USER|g" "$SCRIPT_DIR/$service" |
+        sudo tee "/etc/systemd/system/$service" > /dev/null
+done
 sudo systemctl daemon-reload
 
 # Enable and start backend service

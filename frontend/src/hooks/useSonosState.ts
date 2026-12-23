@@ -1,32 +1,41 @@
-import { useEffect, useState, useRef } from 'react'
-import { getWebSocketClient } from '../services/websocket'
+import { useEffect, useState } from 'react'
+import { webSocketClient } from '../services/websocket'
 import type { SonosStateMessage } from '../types/websocket'
 
-export interface UseSonosStateReturn {
-  sonosState: SonosStateMessage | null
-  sonosError: string | null
-}
+// The backend reports at least every ~15s, even while the speaker is unreachable
+const STALE_AFTER_MS = 30000
 
-export function useSonosState(): UseSonosStateReturn {
+/** Latest speaker state, or null whenever we can't vouch for it. */
+export function useSonosState(): SonosStateMessage | null {
   const [sonosState, setSonosState] = useState<SonosStateMessage | null>(null)
-  const [sonosError, setSonosError] = useState<string | null>(null)
-  const clientRef = useRef(getWebSocketClient())
 
   useEffect(() => {
-    const client = clientRef.current
+    const clearState = () => setSonosState(null)
 
-    const unsubscribe = client.onMessage((message) => {
-      if (message.type === 'sonos_state') {
-        setSonosState(message)
-        setSonosError(null)
-      }
-      if (message.type === 'error' && message.source === 'sonos') {
-        setSonosError(message.message)
-      }
+    const handleStale = () => {
+      clearState()
+      webSocketClient.reconnect()
+      staleTimer = setTimeout(handleStale, STALE_AFTER_MS)
+    }
+    let staleTimer = setTimeout(handleStale, STALE_AFTER_MS)
+
+    const unsubscribeMessage = webSocketClient.onMessage((message) => {
+      if (message.type !== 'sonos_state') return
+      setSonosState(message)
+      clearTimeout(staleTimer)
+      staleTimer = setTimeout(handleStale, STALE_AFTER_MS)
     })
+    const unsubscribeDisconnect = webSocketClient.onDisconnect(clearState)
 
-    return () => unsubscribe()
+    webSocketClient.connect()
+
+    return () => {
+      clearTimeout(staleTimer)
+      unsubscribeMessage()
+      unsubscribeDisconnect()
+      webSocketClient.disconnect()
+    }
   }, [])
 
-  return { sonosState, sonosError }
+  return sonosState
 }

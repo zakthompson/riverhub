@@ -1,14 +1,23 @@
 import logging
 import time
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+
 from fastapi import WebSocket
 
+from .card_mapping_service import CardMapping, CardMappingService
 from .rfid_service import RFIDService
-from .sonos_service import SonosService, SonosState
-from .card_mapping_service import CardMappingService
+from .sonos_service import ACTIVE_STATES, SonosService, SonosState
 from .websocket_service import WebSocketManager
 
 logger = logging.getLogger(__name__)
+
+URL_PREFIX = "url:"
+TITLE_PREFIX = "title:"
+
+
+def is_uri(value: str) -> bool:
+    """Check if string looks like a URI (has a scheme)"""
+    return value.startswith(("x-", "spotify:")) or "://" in value
 
 
 class IntegrationService:
@@ -28,221 +37,144 @@ class IntegrationService:
         self.sonos = sonos
         self.card_mappings = card_mappings
         self.ws_manager = ws_manager
+        # The card that started the current music, if a card did
         self.current_card_id: Optional[str] = None
 
     async def setup(self) -> None:
         """Setup event handlers and start services"""
-        # Start RFID polling with card read callback
         await self.rfid.start_polling(self.handle_card_read)
-
-        # Start Sonos state polling with state update callback
         await self.sonos.start_polling(self.handle_sonos_state)
-
         logger.info("Integration service event handlers setup complete")
 
     async def handle_card_read(self, card_id: str, data: str) -> None:
-        """
-        Handle RFID card read event.
-        Looks up card mapping and executes the configured action.
-        """
-        logger.info(f"Card read: {card_id}")
+        """Handle a card being tapped by executing its configured action."""
+        event = {"type": "card_read", "cardId": card_id, "timestamp": time.time()}
 
-        # Look up card mapping
         mapping = self.card_mappings.get_mapping(card_id)
-
         if not mapping:
             logger.warning(f"No mapping found for card {card_id}")
             await self.ws_manager.broadcast(
-                {
-                    "type": "card_read",
-                    "cardId": card_id,
-                    "data": None,
-                    "timestamp": time.time(),
-                    "error": "Card not registered",
-                }
+                {**event, "data": None, "error": "Card not registered"}
             )
             return
 
-        # Check if this is the same card as currently playing
-        if self.current_card_id == card_id:
-            logger.info(f"Card {card_id} is already playing, ignoring duplicate tap")
+        event |= {
+            "data": mapping.data,
+            "actionType": mapping.type,
+            "name": mapping.name,
+        }
+
+        if await self._is_still_playing(card_id):
+            logger.info(f"Card {card_id} is already playing, ignoring tap")
             await self.ws_manager.broadcast(
-                {
-                    "type": "card_read",
-                    "cardId": card_id,
-                    "data": mapping.data,
-                    "actionType": mapping.type,
-                    "name": mapping.name,
-                    "timestamp": time.time(),
-                    "ignored": True,
-                    "reason": "Already playing",
-                }
+                {**event, "ignored": True, "reason": "Already playing"}
             )
             return
 
         logger.info(f"Card {card_id} mapped to {mapping.type} action")
+        await self.ws_manager.broadcast(event)
 
-        # Broadcast card read to frontend
-        await self.ws_manager.broadcast(
-            {
-                "type": "card_read",
-                "cardId": card_id,
-                "data": mapping.data,
-                "actionType": mapping.type,
-                "name": mapping.name,
-                "timestamp": time.time(),
-            }
-        )
-
-        # Execute action based on type
+        # A failed action can leave the queue half replaced, so forget the old card
+        self.current_card_id = None
         try:
             await self.execute_card_action(mapping)
-            # Only update current card if action executed successfully
             self.current_card_id = card_id
-            logger.info(f"Set current card to {card_id}")
         except Exception as error:
-            logger.error(f"Failed to execute action, not updating current card: {error}")
-            raise
-
-    async def execute_card_action(self, mapping: Any) -> None:
-        """Execute the action configured for a card"""
-        try:
-            if mapping.type == "sonos":
-                # Play Sonos content
-                if isinstance(mapping.data, str):
-                    # Check for explicit prefixes first (url: or title:)
-                    if mapping.data.startswith("url:"):
-                        url = mapping.data[4:]  # Strip "url:" prefix
-                        logger.info(f"Playing Sonos URL: {url}")
-                        await self.sonos.play_url(url)
-                    elif mapping.data.startswith("title:"):
-                        title = mapping.data[6:]  # Strip "title:" prefix
-                        logger.info(f"Playing Sonos favorite by title: {title}")
-                        await self.sonos.play_favorite_by_title(title)
-                    # Legacy support: check if it's a URI or a favorite title
-                    elif self._is_uri(mapping.data):
-                        logger.info(f"Playing Sonos URL (legacy): {mapping.data}")
-                        await self.sonos.play_url(mapping.data)
-                    else:
-                        # Treat as favorite title (legacy)
-                        logger.info(f"Playing Sonos favorite by title (legacy): {mapping.data}")
-                        await self.sonos.play_favorite_by_title(mapping.data)
-                else:
-                    logger.error("Invalid Sonos data format - expected string")
-
-            # Future integrations go here:
-            # elif mapping.type == "lights":
-            #     await self.lights.set_scene(mapping.data)
-
-            else:
-                logger.warning(f"Unknown action type: {mapping.type}")
-
-        except Exception as error:
-            logger.error(f"Failed to execute {mapping.type} action: {error}")
+            logger.error(f"Card {card_id} failed: {error}")
             await self.ws_manager.broadcast(
-                {
-                    "type": "error",
-                    "source": mapping.type,
-                    "message": str(error),
-                }
+                {"type": "error", "source": mapping.type, "message": str(error)}
             )
-            raise
 
-    def _is_uri(self, string: str) -> bool:
-        """Check if string looks like a URI (has a scheme)"""
-        return (
-            string.startswith("x-")
-            or string.startswith("http://")
-            or string.startswith("https://")
-            or string.startswith("spotify:")
-            or "://" in string
-        )
+    async def _is_still_playing(self, card_id: str) -> bool:
+        """
+        Check with the speaker rather than trusting memory: music may have been
+        stopped, finished, or lost to an outage since the card was tapped.
+        """
+        if card_id != self.current_card_id:
+            return False
+        try:
+            return await self.sonos.get_playback_state() in ACTIVE_STATES
+        except Exception as error:
+            logger.warning(f"Could not check playback state: {error}")
+            return False
+
+    async def execute_card_action(self, mapping: CardMapping) -> None:
+        """Execute the action configured for a card"""
+        if mapping.type != "sonos" or not isinstance(mapping.data, str):
+            raise ValueError(f"Unsupported card action: {mapping.type}")
+
+        data = mapping.data
+        if data.startswith(URL_PREFIX):
+            await self.sonos.play_url(data.removeprefix(URL_PREFIX))
+        elif data.startswith(TITLE_PREFIX):
+            await self.sonos.play_favorite_by_title(data.removeprefix(TITLE_PREFIX))
+        elif is_uri(data):
+            await self.sonos.play_url(data)
+        else:
+            await self.sonos.play_favorite_by_title(data)
 
     async def handle_sonos_state(self, state: SonosState) -> None:
-        """
-        Handle Sonos state update.
-        Broadcasts state to all WebSocket clients.
-        """
-        # Convert to dict for JSON serialization
-        message = {
-            "type": "sonos_state",
-            "playbackState": state.playback_state,
-            "isPlaying": state.is_playing,
-            "volume": state.volume,
-            "speakerName": state.speaker_name,
-            "currentTrack": None,
-        }
-
-        if state.current_track:
-            message["currentTrack"] = {
-                "title": state.current_track.title,
-                "artist": state.current_track.artist,
-                "album": state.current_track.album,
-                "albumArtUri": state.current_track.album_art_uri,
-                "duration": state.current_track.duration,
-                "position": state.current_track.position,
+        """Broadcast speaker state to all WebSocket clients."""
+        track = state.current_track
+        await self.ws_manager.broadcast(
+            {
+                "type": "sonos_state",
+                "isReachable": state.is_reachable,
+                "playbackState": state.playback_state,
+                "isPlaying": state.is_playing,
+                "volume": state.volume,
+                "speakerName": state.speaker_name,
+                "currentTrack": track
+                and {
+                    "title": track.title,
+                    "artist": track.artist,
+                    "album": track.album,
+                    "albumArtUri": track.album_art_uri,
+                    "duration": track.duration,
+                    "position": track.position,
+                },
             }
-
-        await self.ws_manager.broadcast(message)
+        )
 
     async def handle_websocket_message(
         self, message: Dict[str, Any], websocket: WebSocket
     ) -> None:
-        """
-        Handle incoming WebSocket message from frontend.
-        Routes to appropriate service.
-        """
+        """Route an incoming frontend message to the appropriate service."""
+        controls = {
+            "sonos_play": self.sonos.play,
+            "sonos_pause": self.sonos.pause,
+            "sonos_stop": self.sonos.stop,
+            "sonos_next": self.sonos.next,
+            "sonos_previous": self.sonos.previous,
+        }
+
         try:
             msg_type = message.get("type")
 
-            if msg_type == "sonos_play_url":
-                await self.sonos.play_url(message["url"])
-
-            elif msg_type == "sonos_play":
-                await self.sonos.play()
-
-            elif msg_type == "sonos_pause":
-                await self.sonos.pause()
-
-            elif msg_type == "sonos_stop":
-                await self.sonos.stop()
-
-            elif msg_type == "sonos_next":
-                await self.sonos.next()
-
-            elif msg_type == "sonos_previous":
-                await self.sonos.previous()
-
+            if msg_type in controls:
+                await controls[msg_type]()
             elif msg_type == "sonos_volume":
                 await self.sonos.set_volume(message["volume"])
-
+            elif msg_type == "sonos_play_url":
+                self.current_card_id = None
+                await self.sonos.play_url(message["url"])
             elif msg_type == "write_request":
                 success = await self.rfid.write_card(message["data"])
                 await self.ws_manager.send_personal(
-                    {
-                        "type": "write_complete",
-                        "success": success,
-                    },
-                    websocket,
+                    {"type": "write_complete", "success": success}, websocket
                 )
-
             else:
                 logger.warning(f"Unknown message type: {msg_type}")
 
         except Exception as error:
             logger.error(f"Error handling frontend message: {error}")
             await self.ws_manager.send_personal(
-                {
-                    "type": "error",
-                    "source": "system",
-                    "message": str(error),
-                },
+                {"type": "error", "source": "system", "message": str(error)},
                 websocket,
             )
 
     async def shutdown(self) -> None:
         """Cleanup on shutdown"""
-        logger.info("Shutting down integration service...")
         self.rfid.stop_polling()
         self.sonos.stop_polling()
         logger.info("Integration service shutdown complete")

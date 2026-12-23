@@ -1,11 +1,14 @@
+import asyncio
 import json
 import logging
-import asyncio
+import os
 from pathlib import Path
-from typing import Dict, Optional, Union, Callable
+from typing import Dict, Optional, Union
 from dataclasses import dataclass, asdict
 
 logger = logging.getLogger(__name__)
+
+WATCH_INTERVAL_SECONDS = 1.0
 
 
 @dataclass
@@ -14,12 +17,6 @@ class CardMapping:
     type: str  # 'sonos', 'lights', etc.
     data: Union[str, dict]
     name: Optional[str] = None
-
-
-@dataclass
-class CardMappings:
-    """Container for all card mappings"""
-    cards: Dict[str, CardMapping]
 
 
 class CardMappingService:
@@ -34,8 +31,6 @@ class CardMappingService:
         self.mappings: Dict[str, CardMapping] = {}
         self.loaded = False
         self._watch_task: Optional[asyncio.Task] = None
-        self._should_watch = True
-        self._on_change_callback: Optional[Callable] = None
         self._last_mtime: Optional[float] = None
 
     async def load(self) -> None:
@@ -47,18 +42,19 @@ class CardMappingService:
             self.loaded = True
             return
 
+        # Recorded even if parsing fails, so a bad file is reported once, not every poll
+        self._last_mtime = self.mappings_file.stat().st_mtime
+        # Known cards keep working, but saving over an unreadable file is blocked
+        self.loaded = False
+
         try:
-            content = self.mappings_file.read_text()
-            data = json.loads(content)
+            data = json.loads(self.mappings_file.read_text())
 
             # Convert dict to CardMapping objects
             self.mappings = {
                 card_id: CardMapping(**mapping_data)
                 for card_id, mapping_data in data.get("cards", {}).items()
             }
-
-            # Track modification time
-            self._last_mtime = self.mappings_file.stat().st_mtime
 
             logger.info(f"Loaded {len(self.mappings)} card mapping(s)")
             self.loaded = True
@@ -68,9 +64,6 @@ class CardMappingService:
 
     def get_mapping(self, card_id: str) -> Optional[CardMapping]:
         """Get mapping for a specific card ID"""
-        if not self.loaded:
-            raise RuntimeError("Card mappings not loaded. Call load() first.")
-
         return self.mappings.get(card_id)
 
     async def set_mapping(
@@ -124,14 +117,14 @@ class CardMappingService:
                 }
             }
 
-            self.mappings_file.write_text(json.dumps(data, indent=2))
+            # Swap in a finished file so losing power mid-write can't corrupt it
+            temp_file = self.mappings_file.with_suffix(".tmp")
+            temp_file.write_text(json.dumps(data, indent=2))
+            os.replace(temp_file, self.mappings_file)
+            self._last_mtime = self.mappings_file.stat().st_mtime
         except Exception as error:
             logger.error(f"Error saving card mappings: {error}")
             raise
-
-    def set_on_change_callback(self, callback: Callable) -> None:
-        """Set callback to be called when mappings change"""
-        self._on_change_callback = callback
 
     async def start_watching(self) -> None:
         """Start watching the mappings file for changes"""
@@ -139,13 +132,11 @@ class CardMappingService:
             logger.warning("File watching already started")
             return
 
-        self._should_watch = True
         self._watch_task = asyncio.create_task(self._watch_file())
         logger.info(f"Started watching {self.mappings_file} for changes")
 
     async def stop_watching(self) -> None:
         """Stop watching the mappings file"""
-        self._should_watch = False
         if self._watch_task:
             self._watch_task.cancel()
             try:
@@ -157,26 +148,17 @@ class CardMappingService:
 
     async def _watch_file(self) -> None:
         """Watch the mappings file and reload on changes (polling approach)"""
-        try:
-            while self._should_watch:
-                await asyncio.sleep(1.0)  # Check every second
+        while True:
+            await asyncio.sleep(WATCH_INTERVAL_SECONDS)
+            try:
+                await self.reload_if_changed()
+            except Exception as error:
+                logger.error(f"Error reloading card mappings: {error}")
 
-                if not self.mappings_file.exists():
-                    continue
-
-                try:
-                    current_mtime = self.mappings_file.stat().st_mtime
-
-                    if self._last_mtime is not None and current_mtime > self._last_mtime:
-                        logger.info(f"Card mappings file changed, reloading...")
-                        await self.load()
-                        logger.info(f"Reloaded {len(self.mappings)} card mapping(s)")
-
-                        if self._on_change_callback:
-                            await self._on_change_callback()
-                except Exception as error:
-                    logger.error(f"Error reloading card mappings: {error}")
-        except asyncio.CancelledError:
-            logger.debug("File watching cancelled")
-        except Exception as error:
-            logger.error(f"Error in file watching: {error}")
+    async def reload_if_changed(self) -> None:
+        """Reload if the file differs from the version we last read or wrote"""
+        if not self.mappings_file.exists():
+            return
+        if self.mappings_file.stat().st_mtime != self._last_mtime:
+            logger.info("Card mappings file changed, reloading...")
+            await self.load()

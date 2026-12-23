@@ -1,86 +1,70 @@
 import type { WebSocketMessage, OutgoingMessage } from '../types/websocket'
 
-export type MessageHandler = (message: WebSocketMessage) => void
-export type StatusChangeHandler = (
-  status: 'connecting' | 'connected' | 'disconnected' | 'error'
-) => void
+type MessageHandler = (message: WebSocketMessage) => void
+type DisconnectHandler = () => void
 
+const DEFAULT_URL = 'ws://localhost:8765/ws'
+const MIN_RECONNECT_DELAY_MS = 1000
+const MAX_RECONNECT_DELAY_MS = 10000
+
+/** WebSocket that keeps reconnecting until told to stop: nobody is around to refresh a kiosk. */
 export class WebSocketClient {
   private ws: WebSocket | null = null
-  private url: string
-  private messageHandlers: Set<MessageHandler> = new Set()
-  private statusChangeHandlers: Set<StatusChangeHandler> = new Set()
-  private reconnectAttempts = 0
-  private maxReconnectAttempts = 5
-  private reconnectDelay = 1000
-  private reconnectTimeout: number | null = null
-  private shouldReconnect = true
+  private messageHandlers = new Set<MessageHandler>()
+  private disconnectHandlers = new Set<DisconnectHandler>()
+  private reconnectDelay = MIN_RECONNECT_DELAY_MS
+  private reconnectTimeout: ReturnType<typeof setTimeout> | undefined
+  private readonly url: string
 
   constructor(url: string) {
     this.url = url
   }
 
   connect(): void {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      console.log('WebSocket already connected')
-      return
+    if (this.ws) return
+
+    const ws = new WebSocket(this.url)
+    this.ws = ws
+
+    ws.onopen = () => {
+      this.reconnectDelay = MIN_RECONNECT_DELAY_MS
     }
 
-    this.notifyStatusChange('connecting')
-    console.log(`Connecting to WebSocket: ${this.url}`)
-
-    try {
-      this.ws = new WebSocket(this.url)
-
-      this.ws.onopen = () => {
-        console.log('WebSocket connected')
-        this.reconnectAttempts = 0
-        this.notifyStatusChange('connected')
+    ws.onmessage = (event) => {
+      try {
+        const message = JSON.parse(event.data) as WebSocketMessage
+        this.messageHandlers.forEach((handler) => handler(message))
+      } catch (error) {
+        console.error('Failed to handle WebSocket message:', error)
       }
+    }
 
-      this.ws.onmessage = (event) => {
-        try {
-          const message = JSON.parse(event.data) as WebSocketMessage
-          console.log('WebSocket message received:', message)
-          this.notifyMessageHandlers(message)
-        } catch (error) {
-          console.error('Failed to parse WebSocket message:', error)
-        }
-      }
-
-      this.ws.onerror = (error) => {
-        console.error('WebSocket error:', error)
-        this.notifyStatusChange('error')
-      }
-
-      this.ws.onclose = () => {
-        console.log('WebSocket closed')
-        this.notifyStatusChange('disconnected')
-        this.attemptReconnect()
-      }
-    } catch (error) {
-      console.error('Failed to create WebSocket:', error)
-      this.notifyStatusChange('error')
-      this.attemptReconnect()
+    ws.onclose = () => {
+      this.ws = null
+      this.disconnectHandlers.forEach((handler) => handler())
+      this.reconnectTimeout = setTimeout(() => this.connect(), this.reconnectDelay)
+      this.reconnectDelay = Math.min(this.reconnectDelay * 2, MAX_RECONNECT_DELAY_MS)
     }
   }
 
   disconnect(): void {
-    this.shouldReconnect = false
-    if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout)
-      this.reconnectTimeout = null
-    }
+    clearTimeout(this.reconnectTimeout)
     if (this.ws) {
+      this.ws.onmessage = null
+      this.ws.onclose = null
       this.ws.close()
       this.ws = null
     }
   }
 
+  reconnect(): void {
+    this.disconnect()
+    this.connect()
+  }
+
   send(message: OutgoingMessage): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message))
-      console.log('WebSocket message sent:', message)
     } else {
       console.error('WebSocket is not connected. Cannot send message.')
     }
@@ -91,65 +75,10 @@ export class WebSocketClient {
     return () => this.messageHandlers.delete(handler)
   }
 
-  onStatusChange(handler: StatusChangeHandler): () => void {
-    this.statusChangeHandlers.add(handler)
-    return () => this.statusChangeHandlers.delete(handler)
-  }
-
-  private notifyMessageHandlers(message: WebSocketMessage): void {
-    this.messageHandlers.forEach((handler) => {
-      try {
-        handler(message)
-      } catch (error) {
-        console.error('Error in message handler:', error)
-      }
-    })
-  }
-
-  private notifyStatusChange(status: 'connecting' | 'connected' | 'disconnected' | 'error'): void {
-    this.statusChangeHandlers.forEach((handler) => {
-      try {
-        handler(status)
-      } catch (error) {
-        console.error('Error in status change handler:', error)
-      }
-    })
-  }
-
-  private attemptReconnect(): void {
-    if (!this.shouldReconnect) {
-      return
-    }
-
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.error('Max reconnection attempts reached')
-      this.notifyStatusChange('error')
-      return
-    }
-
-    const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts)
-    this.reconnectAttempts++
-
-    console.log(
-      `Attempting to reconnect in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`
-    )
-
-    this.reconnectTimeout = setTimeout(() => {
-      this.connect()
-    }, delay) as unknown as number
-  }
-
-  getReadyState(): number {
-    return this.ws?.readyState ?? WebSocket.CLOSED
+  onDisconnect(handler: DisconnectHandler): () => void {
+    this.disconnectHandlers.add(handler)
+    return () => this.disconnectHandlers.delete(handler)
   }
 }
 
-let wsClient: WebSocketClient | null = null
-
-export function getWebSocketClient(): WebSocketClient {
-  if (!wsClient) {
-    const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8765/ws'
-    wsClient = new WebSocketClient(wsUrl)
-  }
-  return wsClient
-}
+export const webSocketClient = new WebSocketClient(import.meta.env.VITE_WS_URL || DEFAULT_URL)
