@@ -8,7 +8,7 @@ function describe(message: TapMessage): string {
   if (message.type === 'error') return message.message
 
   const card = message.name || `Card ${message.cardId}`
-  if (message.ignored) return `${card}: already playing`
+  if (message.ignored) return `${card}: ${message.reason}`
   return message.error ? `Card ${message.cardId} isn't registered` : `Tapped ${card}`
 }
 

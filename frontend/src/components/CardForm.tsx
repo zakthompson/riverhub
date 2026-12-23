@@ -1,14 +1,20 @@
 import type { FormEvent } from 'react'
-import type { Card } from './api'
+import type { Card } from '../services/api'
+
+const STORED_PREFIX = /^(url|title):/
 
 interface CardFormProps {
   card?: Card
-  onSave: (card: Card) => void
+  isSaving: boolean
+  onSave: (values: Pick<Card, 'name' | 'data'>) => void
   onCancel: () => void
 }
 
 /** Adds a card, or edits the given one. */
-export function CardForm({ card, onSave, onCancel }: CardFormProps) {
+export function CardForm({ card, isSaving, onSave, onCancel }: CardFormProps) {
+  const storedData = typeof card?.data === 'string' ? card.data : ''
+  const shownData = storedData.replace(STORED_PREFIX, '')
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -16,7 +22,8 @@ export function CardForm({ card, onSave, onCancel }: CardFormProps) {
     const data = String(form.get('data')).trim()
     if (!name || !data) return
 
-    onSave({ id: card?.id ?? Date.now().toString(), type: card?.type ?? 'sonos', name, data })
+    // The backend works out what a new value is, but a stored prefix is certain
+    onSave({ name, data: data === shownData ? storedData : data })
   }
 
   return (
@@ -25,9 +32,10 @@ export function CardForm({ card, onSave, onCancel }: CardFormProps) {
         Name
         <input
           name="name"
-          className="dev-field mt-1"
+          className="field mt-1"
           defaultValue={card?.name ?? ''}
           pattern=".*\S.*"
+          autoComplete="off"
           required
           autoFocus
         />
@@ -36,17 +44,19 @@ export function CardForm({ card, onSave, onCancel }: CardFormProps) {
         Link or Sonos favorite name
         <input
           name="data"
-          className="dev-field mt-1"
-          defaultValue={typeof card?.data === 'string' ? card.data : ''}
+          className="field mt-1"
+          defaultValue={shownData}
           pattern=".*\S.*"
+          autoCapitalize="off"
+          autoComplete="off"
           required
         />
       </label>
       <div className="flex gap-2">
-        <button type="submit" className="dev-button dev-button-primary">
+        <button type="submit" className="button button-primary" disabled={isSaving}>
           Save
         </button>
-        <button type="button" className="dev-button" onClick={onCancel}>
+        <button type="button" className="button" onClick={onCancel}>
           Cancel
         </button>
       </div>

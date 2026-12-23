@@ -1,13 +1,14 @@
-import { useSonosState } from './hooks/useSonosState'
-import { MediaControls } from './components/MediaControls'
 import { Clock } from './components/Clock'
+import { MediaControls } from './components/MediaControls'
 import { SpeakerUnreachable } from './components/SpeakerUnreachable'
-import { webSocketClient } from './services/websocket'
+import { hasMusicLoaded, isFeatureOn, MUSIC, useHubState } from './hooks/useHubState'
 
 function App() {
-  const sonosState = useSonosState()
+  const { speaker, features } = useHubState()
 
-  if (!sonosState?.isReachable) {
+  if (features && !isFeatureOn(features, MUSIC)) return <Clock />
+
+  if (!features || !speaker?.isReachable) {
     return (
       <>
         <Clock />
@@ -16,22 +17,7 @@ function App() {
     )
   }
 
-  // A finished or stopped queue still has a track loaded; paused music keeps its controls
-  if (!sonosState.currentTrack || sonosState.playbackState === 'STOPPED') {
-    return <Clock />
-  }
-
-  return (
-    <MediaControls
-      sonosState={sonosState}
-      onPlay={() => webSocketClient.send({ type: 'sonos_play' })}
-      onPause={() => webSocketClient.send({ type: 'sonos_pause' })}
-      onNext={() => webSocketClient.send({ type: 'sonos_next' })}
-      onPrevious={() => webSocketClient.send({ type: 'sonos_previous' })}
-      onStop={() => webSocketClient.send({ type: 'sonos_stop' })}
-      onVolumeChange={(volume) => webSocketClient.send({ type: 'sonos_volume', volume })}
-    />
-  )
+  return hasMusicLoaded(speaker) ? <MediaControls speaker={speaker} /> : <Clock />
 }
 
 export default App

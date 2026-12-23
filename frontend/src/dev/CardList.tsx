@@ -1,18 +1,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  deleteCard,
-  getCards,
-  POLL_INTERVAL_MS,
-  pullCards,
-  saveCard,
-  tapCard,
-  type Card,
-} from './api'
-import { CardForm } from './CardForm'
-import { ErrorText } from './ErrorText'
+import { CardForm } from '../components/CardForm'
+import { ErrorText } from '../components/ErrorText'
+import { deleteCard, getCards, saveCard, type Card } from '../services/api'
+import { POLL_INTERVAL_MS, pullCards, tapOnReader } from './api'
 
 const NEW_CARD = 'new'
+
+const newCardId = () => Date.now().toString()
 
 export function CardList() {
   const queryClient = useQueryClient()
@@ -27,7 +22,7 @@ export function CardList() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['cards'] })
   const pull = useMutation({ mutationFn: pullCards, onSuccess: refresh })
-  const tap = useMutation({ mutationFn: tapCard })
+  const tap = useMutation({ mutationFn: tapOnReader })
   const remove = useMutation({ mutationFn: deleteCard, onSuccess: refresh })
   const save = useMutation({
     mutationFn: saveCard,
@@ -44,7 +39,12 @@ export function CardList() {
 
   const form = (card?: Card) => (
     <>
-      <CardForm card={card} onSave={save.mutate} onCancel={() => edit(null)} />
+      <CardForm
+        card={card}
+        isSaving={save.isPending}
+        onSave={(values) => save.mutate({ id: newCardId(), type: 'sonos', ...card, ...values })}
+        onCancel={() => edit(null)}
+      />
       <ErrorText errors={[save.error]} />
     </>
   )
@@ -53,7 +53,7 @@ export function CardList() {
     <section className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Cards</h2>
-        <button className="dev-button" onClick={() => pull.mutate()} disabled={pull.isPending}>
+        <button className="button" onClick={() => pull.mutate()} disabled={pull.isPending}>
           {pull.isPending ? 'Pulling…' : 'Pull from hub'}
         </button>
       </div>
@@ -89,9 +89,14 @@ export function CardList() {
       {editing === NEW_CARD ? (
         form()
       ) : (
-        <button className="dev-button" onClick={() => edit(NEW_CARD)}>
-          Add card
-        </button>
+        <div className="flex gap-2">
+          <button className="button flex-1" onClick={() => edit(NEW_CARD)}>
+            Add card
+          </button>
+          <button className="button flex-1" onClick={() => tap.mutate(newCardId())}>
+            Tap unknown card
+          </button>
+        </div>
       )}
     </section>
   )
@@ -113,11 +118,11 @@ function CardRow({ card, onTap, onEdit, onRemove }: CardRowProps) {
       <span className="min-w-0 flex-1 truncate" title={label}>
         {label}
       </span>
-      <button className="dev-button dev-button-primary" onClick={onTap} aria-label={`Tap ${label}`}>
+      <button className="button button-primary" onClick={onTap} aria-label={`Tap ${label}`}>
         Tap
       </button>
       <button
-        className="dev-button"
+        className="button"
         onClick={onEdit}
         disabled={!isEditable}
         title={isEditable ? undefined : 'Edit this one in card-mappings.json'}
@@ -125,7 +130,7 @@ function CardRow({ card, onTap, onEdit, onRemove }: CardRowProps) {
       >
         Edit
       </button>
-      <button className="dev-button" onClick={onRemove} aria-label={`Remove ${label}`}>
+      <button className="button" onClick={onRemove} aria-label={`Remove ${label}`}>
         ✕
       </button>
     </div>
