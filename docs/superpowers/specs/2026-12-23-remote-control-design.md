@@ -138,6 +138,16 @@ a phone held upright, with settings behind a gear:
   phone shows the error.
 - Turning Music back on resumes nothing.
 
+### Speaker (added after Zak's first look)
+
+- The phone page always shows which speaker the hub uses, and Settings can change it.
+  The choice survives a restart and replaces `SONOS_SPEAKER_NAME`.
+- A speaker that can't be found changes nothing.
+- Music on the old speaker is stopped, because the hub could no longer control it.
+  If it can't be stopped, the phone says so. Nothing starts on the new one.
+- In development the phone page doesn't offer protected speakers, and the choice
+  isn't saved.
+
 ### Development
 
 - The phone page works against `./dev.sh` with the simulated speaker, both in the

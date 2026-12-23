@@ -2,14 +2,9 @@ import asyncio
 import threading
 from typing import Any, Awaitable, Callable, FrozenSet, List, Optional, Union
 
-import soco
-
 from dev.simulated_speaker import SimulatedSpeaker
-from services.sonos_service import (
-    DISCOVERY_TIMEOUT_SECONDS,
-    SonosService,
-    SonosState,
-)
+from services import sonos_service
+from services.sonos_service import SonosService, SonosState
 
 COMMANDS = frozenset(
     {
@@ -43,8 +38,7 @@ class ProtectedSpeakerError(Exception):
 
 def discover_speaker_names() -> List[str]:
     with _soco_lock:
-        devices = soco.discover(timeout=DISCOVERY_TIMEOUT_SECONDS) or ()
-        return sorted({device.player_name for device in devices})
+        return sonos_service.discover_speaker_names()
 
 
 class GuardedSonosService(SonosService):
@@ -116,8 +110,18 @@ class SwitchableSpeaker:
     async def list_speakers(self) -> List[str]:
         return await asyncio.to_thread(discover_speaker_names)
 
+    async def selectable_speakers(self) -> List[str]:
+        """What the phone page can choose from. It can't ask for confirmation."""
+        names = await self.list_speakers()
+        return [
+            SimulatedSpeaker.speaker_name,
+            *(name for name in names if not self.needs_confirmation(name)),
+        ]
+
     async def select(self, name: Optional[str], confirmed: bool = False) -> None:
         """Switch to a real speaker by name, or to the simulated one with None"""
+        if name == SimulatedSpeaker.speaker_name:
+            name = None
         if name and self.needs_confirmation(name) and not confirmed:
             raise ConfirmationRequiredError(f"{name} is protected")
 

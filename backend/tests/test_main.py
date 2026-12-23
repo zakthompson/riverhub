@@ -1,9 +1,13 @@
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 from fastapi import FastAPI, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import main
 from services.rfid_service import RFIDService
+from services.settings_service import SettingsService
 
 
 class FakeSpeaker:
@@ -14,6 +18,15 @@ class FakeSpeaker:
 
     async def start_polling(self, callback):
         pass
+
+    async def selectable_speakers(self):
+        return ["Fake", "Office"]
+
+    async def get_playback_state(self):
+        return "STOPPED"
+
+    async def select(self, name):
+        self.speaker_name = name
 
     def stop_polling(self):
         pass
@@ -30,7 +43,7 @@ def start(tmp_path):
     return lambda: TestClient(
         main.create_app(
             create_rfid=lambda: RFIDService(mode="mock", poll_interval=60),
-            create_sonos=lambda card_mappings: FakeSpeaker(),
+            create_sonos=lambda card_mappings, settings: FakeSpeaker(),
             card_mappings_file=str(tmp_path / "cards.json"),
             settings_file=str(tmp_path / "settings.json"),
         )
@@ -105,6 +118,50 @@ def test_music_stays_off_after_a_restart(start):
         set_music(client, False)
     with start() as client:
         assert client.get("/api/features").json()["features"][0]["enabled"] is False
+
+
+def test_speakers_can_be_listed_and_switched(client):
+    assert client.get("/api/speakers").json() == {"speakers": ["Fake", "Office"]}
+    reply = client.put("/api/speaker", json={"name": "Office"})
+    assert reply.json() == {"name": "Office", "warnings": []}
+    assert client.get("/health").json()["sonos"]["speaker"] == "Office"
+
+
+def test_unknown_speakers_are_not_found(client):
+    reply = client.put("/api/speaker", json={"name": "Den"})
+    assert reply.status_code == 404
+    assert "Den" in reply.json()["detail"]
+
+
+@pytest.mark.parametrize("method, path", [("GET", "speakers"), ("PUT", "speaker")])
+def test_a_failed_speaker_search_is_reported(client, monkeypatch, method, path):
+    async def fail(self):
+        raise OSError("network is down")
+
+    monkeypatch.setattr(FakeSpeaker, "selectable_speakers", fail)
+    reply = client.request(method, f"/api/{path}", json={"name": "Office"})
+    assert reply.status_code == 502
+    assert "network is down" in reply.json()["detail"]
+
+
+@pytest.mark.parametrize("saved", [None, "", 5])
+def test_starts_on_the_configured_speaker_until_one_is_chosen(tmp_path, saved):
+    settings = SettingsService(str(tmp_path / "settings.json"))
+    if saved is not None:
+        settings.save("speaker", saved)
+    speaker = main.create_sonos_service(None, settings)
+    assert speaker.speaker_name == main.SONOS_SPEAKER_NAME
+
+
+def test_the_chosen_speaker_is_kept_after_a_restart(tmp_path, monkeypatch):
+    path = str(tmp_path / "settings.json")
+    speaker = main.create_sonos_service(None, SettingsService(path))
+    speaker._speaker = SimpleNamespace(ip_address="10.0.0.1")
+    monkeypatch.setattr(speaker, "_switch_to", lambda name: None)
+    monkeypatch.setattr(speaker, "_read_state", lambda: None)
+    asyncio.run(speaker.select("Den"))
+    restarted = main.create_sonos_service(None, SettingsService(path))
+    assert restarted.speaker_name == "Den"
 
 
 def test_pages_get_the_features_on_connecting(client):

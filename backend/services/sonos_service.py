@@ -64,6 +64,11 @@ class SonosState:
         return self.playback_state == STATE_PLAYING
 
 
+def discover_speaker_names() -> List[str]:
+    devices = soco.discover(timeout=DISCOVERY_TIMEOUT_SECONDS) or ()
+    return sorted({device.player_name for device in devices})
+
+
 def resolve_redirects(url: str) -> str:
     """Follow HTTP redirects and return the final URL."""
     request = urllib.request.Request(url, method="HEAD")
@@ -145,6 +150,7 @@ class SonosService:
         request_timeout: float = 5.0,
         failure_threshold: int = 2,
         wake_on_lan: bool = True,
+        on_select: Callable[[str], None] = lambda name: None,
     ):
         self.speaker_name = speaker_name
         self._poll_interval = poll_interval
@@ -152,6 +158,7 @@ class SonosService:
         self._request_timeout = request_timeout
         self._failure_threshold = failure_threshold
         self._wake_on_lan = wake_on_lan
+        self._on_select = on_select
 
         self._speaker: Optional[soco.SoCo] = None
         self._mac_address: Optional[str] = None
@@ -160,6 +167,7 @@ class SonosService:
         self._unreachable_since = time.monotonic()
         self._last_connect_error: Optional[str] = None
 
+        self._callback: Optional[Callable[[SonosState], Awaitable[None]]] = None
         self._polling_task: Optional[asyncio.Task] = None
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sonos")
 
@@ -208,6 +216,24 @@ class SonosService:
         """Set volume (0-100)"""
         await self._command(lambda: setattr(self._speaker, "volume", volume))
 
+    async def selectable_speakers(self) -> List[str]:
+        return await self._run(discover_speaker_names)
+
+    async def select(self, name: str) -> None:
+        """
+        Switch to another speaker, or stay on this one if that can't be found.
+        This one gets no command, so whatever it is playing carries on.
+        """
+        await self._run(self._switch_to, name)
+        self._record_success()
+        logger.info(f"Switched to {name}")
+
+        # The next poll can be seconds away
+        state = await self.poll_once()
+        if state and self._callback:
+            await self._callback(state)
+        self._on_select(name)
+
     async def start_polling(
         self, callback: Callable[[SonosState], Awaitable[None]]
     ) -> None:
@@ -215,6 +241,7 @@ class SonosService:
         if self._polling_task:
             return
 
+        self._callback = callback
         self._polling_task = asyncio.create_task(self._poll_loop(callback))
         logger.info("Started Sonos state polling")
 
@@ -308,19 +335,23 @@ class SonosService:
             except OSError as error:
                 logger.debug(f"Could not send Wake-on-LAN packet: {error}")
 
+        self._switch_to(self.speaker_name)
+
+    def _switch_to(self, name: str) -> None:
         seen = set()
         for device in self._candidates():
             info = self._identify(device)
             if not info:
                 continue
-            if info["zone_name"] == self.speaker_name:
+            if info["zone_name"] == name:
+                self.speaker_name = name
                 self._speaker = device
                 self._mac_address = info["mac_address"]
                 return
             seen.add(info["zone_name"])
 
         raise SpeakerUnreachableError(
-            f'"{self.speaker_name}" not found '
+            f'"{name}" not found '
             f"(speakers seen: {', '.join(sorted(seen)) or 'none'})"
         )
 

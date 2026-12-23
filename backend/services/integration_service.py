@@ -9,7 +9,13 @@ from fastapi import WebSocket
 from .card_mapping_service import CardMapping, CardMappingService
 from .feature_service import MUSIC, FeatureService
 from .rfid_service import RFIDService
-from .sonos_service import ACTIVE_STATES, SonosService, SonosState
+from .settings_service import SettingsNotSavedError
+from .sonos_service import (
+    ACTIVE_STATES,
+    SonosService,
+    SonosState,
+    SpeakerUnreachableError,
+)
 from .websocket_service import WebSocketManager
 
 logger = logging.getLogger(__name__)
@@ -55,7 +61,7 @@ class IntegrationService:
         self.ws_manager = ws_manager
         # The card that started the current music, if a card did, and what it played
         self._played_card: Optional[Tuple[str, Union[str, dict]]] = None
-        # Real and remote taps, and stopping for good, take turns
+        # Real and remote taps, stopping for good and switching speaker take turns
         self._tap_lock = asyncio.Lock()
         # Music was turned off, but the speaker hasn't obeyed yet
         self._stop_pending = False
@@ -155,8 +161,7 @@ class IntegrationService:
         warnings = []
         try:
             self.features.set_enabled(feature_id, enabled)
-        except OSError as error:
-            logger.error(f"Error saving settings: {error}")
+        except SettingsNotSavedError:
             warnings.append(SAVE_FAILED)
 
         if feature_id == MUSIC:
@@ -184,6 +189,36 @@ class IntegrationService:
 
         if self._stop_pending != was_pending:
             await self._broadcast_features()
+
+    async def select_speaker(self, name: str) -> List[str]:
+        """Switch to another speaker. Returns anything that didn't go to plan."""
+        async with self._tap_lock:
+            previous = self.sonos.speaker_name
+            if name == previous:
+                return []
+            if name not in await self.sonos.selectable_speakers():
+                raise SpeakerUnreachableError(f"{name} can't be found right now")
+
+            warnings = []
+            try:
+                # Its music would play on, with nothing left on the hub to stop it
+                if await self.sonos.get_playback_state() in ACTIVE_STATES:
+                    await self.sonos.stop()
+            except Exception as error:
+                logger.warning(f"Could not stop {previous}: {error!r}")
+                warnings.append(
+                    f"{previous} couldn't be stopped, so it may still be playing."
+                )
+
+            # Before switching: a stop still pending would wait for this lock
+            self.forget_playback()
+            try:
+                await self.sonos.select(name)
+            except SettingsNotSavedError:
+                warnings.append(SAVE_FAILED)
+
+        await self._broadcast_features()
+        return warnings
 
     def forget_playback(self) -> None:
         """Start afresh, for when a different speaker takes over"""

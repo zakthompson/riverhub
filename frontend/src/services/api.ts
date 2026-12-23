@@ -45,3 +45,9 @@ export const setFeature = ({ id, enabled }: { id: string; enabled: boolean }) =>
     'PUT',
     { enabled }
   )
+
+export const getSpeakers = async () =>
+  (await request<{ speakers: string[] }>('/api/speakers')).speakers
+
+export const selectSpeaker = (name: string) =>
+  request<{ name: string; warnings: string[] }>('/api/speaker', 'PUT', { name })

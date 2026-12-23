@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { Icon } from '../components/Icon'
 import { useHubMessages } from '../hooks/useHubMessages'
 import { useHubState } from '../hooks/useHubState'
-import { setFeature, type Card } from '../services/api'
+import { selectSpeaker, setFeature, type Card } from '../services/api'
 import { AddCard } from './AddCard'
 import { CardList } from './CardList'
 import { EditCard } from './EditCard'
@@ -19,12 +19,14 @@ export function RemotePage() {
   const [sheet, setSheet] = useState<OpenSheet | null>(null)
   const [newCardId, setNewCardId] = useState<string | null>(null)
   const [notice, showNotice] = useNotice()
-  // Lives here so that its outcome still shows up if Settings is closed meanwhile
-  const switchFeature = useMutation({
-    mutationFn: setFeature,
-    onSuccess: ({ warnings }) => warnings.forEach((warning) => showNotice(warning, true)),
-    onError: (error) => showNotice(error.message, true),
-  })
+  // These live here so that their outcome still shows up if Settings is closed meanwhile
+  const noticeProblems = {
+    onSuccess: ({ warnings }: { warnings: string[] }) =>
+      warnings.forEach((warning) => showNotice(warning, true)),
+    onError: (error: Error) => showNotice(error.message, true),
+  }
+  const switchFeature = useMutation({ mutationFn: setFeature, ...noticeProblems })
+  const switchSpeaker = useMutation({ mutationFn: selectSpeaker, ...noticeProblems })
 
   const isAdding = sheet?.name === 'add'
 
@@ -46,11 +48,21 @@ export function RemotePage() {
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col gap-6 p-4 pb-24">
       <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">RiverHub</h1>
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold">RiverHub</h1>
+          {speaker && (
+            <p className="flex items-center gap-1 text-sm text-slate-400">
+              <Icon name="volume" className="h-4 w-4 flex-none" />
+              <span className="sr-only">Speaker:</span>
+              <span className="truncate">{speaker.speakerName}</span>
+            </p>
+          )}
+        </div>
         <button
           className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-800"
           onClick={() => {
             if (!switchFeature.isPending) switchFeature.reset()
+            if (!switchSpeaker.isPending) switchSpeaker.reset()
             setSheet({ name: 'settings' })
           }}
           aria-label="Settings"
@@ -95,12 +107,15 @@ export function RemotePage() {
           features={features}
           isSwitching={switchFeature.isPending}
           onSwitch={switchFeature.mutate}
+          speakerName={speaker?.speakerName ?? null}
+          switchingTo={switchSpeaker.isPending ? switchSpeaker.variables : null}
+          onSelectSpeaker={switchSpeaker.mutate}
           onClose={closeSheet}
           isStopPending={isStopPending}
-          errors={[
-            switchFeature.error,
-            ...(switchFeature.data?.warnings ?? []).map((warning) => new Error(warning)),
-          ]}
+          errors={[switchFeature, switchSpeaker].flatMap(({ error, data }) => [
+            error,
+            ...(data?.warnings ?? []).map((warning) => new Error(warning)),
+          ])}
         />
       )}
       {isAdding && <AddCard cardId={newCardId} onClose={finishAdding} />}

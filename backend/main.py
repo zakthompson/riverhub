@@ -23,9 +23,10 @@ from pydantic import BaseModel
 from dotenv import load_dotenv
 
 from services.rfid_service import RFIDService
-from services.sonos_service import SonosService
+from services.sonos_service import SonosService, SpeakerUnreachableError
 from services.card_mapping_service import CardMappingService
 from services.feature_service import FeatureService
+from services.settings_service import SettingsService
 from services.websocket_service import WebSocketManager
 from services.integration_service import IntegrationService
 
@@ -56,6 +57,7 @@ SONOS_OPTIONS: Dict[str, Any] = {
 STATIC_FILES = os.getenv("STATIC_FILES", "../frontend/dist")
 CARD_MAPPINGS_FILE = os.getenv("CARD_MAPPINGS_FILE", "card-mappings.json")
 SETTINGS_FILE = os.getenv("SETTINGS_FILE", "settings.json")
+SPEAKER_SETTING = "speaker"
 
 
 @dataclass
@@ -98,6 +100,10 @@ class CardMappingCreate(BaseModel):
 
 class FeatureUpdate(BaseModel):
     enabled: bool
+
+
+class SpeakerUpdate(BaseModel):
+    name: str
 
 
 # HTTP API Endpoints
@@ -202,6 +208,31 @@ async def update_feature(
     return {"features": services.features.describe(), "warnings": warnings}
 
 
+@router.get("/api/speakers")
+async def get_speakers(services: Services = Depends(get_services)):
+    """Search the network for speakers to choose from"""
+    try:
+        return {"speakers": await services.sonos.selectable_speakers()}
+    except Exception as error:
+        logger.error(f"Error looking for speakers: {error}")
+        raise HTTPException(502, f"Couldn't look for speakers: {error}")
+
+
+@router.put("/api/speaker")
+async def update_speaker(
+    update: SpeakerUpdate, services: Services = Depends(get_services)
+):
+    """Switch to another speaker, also after a restart"""
+    try:
+        warnings = await services.integration.select_speaker(update.name)
+    except SpeakerUnreachableError as error:
+        raise HTTPException(404, str(error))
+    except Exception as error:
+        logger.error(f"Error switching speaker: {error}")
+        raise HTTPException(502, f"Couldn't switch speaker: {error}")
+    return {"name": services.sonos.speaker_name, "warnings": warnings}
+
+
 @router.get("/api/favorites")
 async def get_favorites(services: Services = Depends(get_services)):
     """Get Sonos favorites"""
@@ -272,14 +303,26 @@ def create_rfid_service() -> RFIDService:
     )
 
 
-def create_sonos_service(card_mappings: CardMappingService) -> SonosService:
-    """The configured speaker, found in the background once polling starts"""
-    return SonosService(SONOS_SPEAKER_NAME, **SONOS_OPTIONS)
+def create_sonos_service(
+    card_mappings: CardMappingService, settings: SettingsService
+) -> SonosService:
+    """
+    The speaker chosen on the phone page, or else the configured one. It is found in
+    the background once polling starts.
+    """
+    chosen = settings.get(SPEAKER_SETTING)
+    return SonosService(
+        chosen if chosen and isinstance(chosen, str) else SONOS_SPEAKER_NAME,
+        on_select=lambda name: settings.save(SPEAKER_SETTING, name),
+        **SONOS_OPTIONS,
+    )
 
 
 def create_app(
     create_rfid: Callable[[], RFIDService] = create_rfid_service,
-    create_sonos: Callable[[CardMappingService], SonosService] = create_sonos_service,
+    create_sonos: Callable[
+        [CardMappingService, SettingsService], SonosService
+    ] = create_sonos_service,
     card_mappings_file: str = CARD_MAPPINGS_FILE,
     settings_file: str = SETTINGS_FILE,
 ) -> FastAPI:
@@ -297,11 +340,11 @@ def create_app(
             logger.error("Continuing without card mappings until the file is fixed")
         await card_mappings.start_watching()
 
-        features = FeatureService(settings_file)
-        features.load()
+        settings = SettingsService(settings_file)
+        features = FeatureService(settings)
 
         rfid = create_rfid()
-        sonos = create_sonos(card_mappings)
+        sonos = create_sonos(card_mappings, settings)
         ws_manager = WebSocketManager()
         integration = IntegrationService(
             rfid, sonos, card_mappings, features, ws_manager

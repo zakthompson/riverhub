@@ -3,6 +3,7 @@ import json
 import pytest
 
 from services.feature_service import FEATURES, MUSIC, Feature, FeatureService
+from services.settings_service import SettingsNotSavedError, SettingsService
 
 LIGHTS = Feature("lights", "Lights", "Bedside lamp", frozenset({"lights"}))
 
@@ -16,12 +17,7 @@ def path(tmp_path):
 def start(path):
     """Load the features. Starting again is a restart of the hub."""
 
-    def _start():
-        service = FeatureService(str(path), (*FEATURES, LIGHTS))
-        service.load()
-        return service
-
-    return _start
+    return lambda: FeatureService(SettingsService(str(path)), (*FEATURES, LIGHTS))
 
 
 def test_music_starts_on(start):
@@ -91,8 +87,8 @@ def test_unusable_settings_can_be_replaced(path, start):
 
 
 def test_a_choice_that_cannot_be_saved_still_applies(tmp_path):
-    features = FeatureService(str(tmp_path / "missing" / "settings.json"))
-    features.load()
-    with pytest.raises(OSError):
+    settings = SettingsService(str(tmp_path / "missing" / "settings.json"))
+    features = FeatureService(settings)
+    with pytest.raises(SettingsNotSavedError):
         features.set_enabled(MUSIC, False)
     assert not features.is_enabled(MUSIC)

@@ -1,12 +1,16 @@
 import { ErrorText } from '../components/ErrorText'
 import type { Feature } from '../types/websocket'
 import { Sheet } from './Sheet'
+import { SpeakerSetting } from './SpeakerSetting'
 import { StopWarning } from './StopWarning'
 
 interface SettingsProps {
   features: Feature[] | null
   isSwitching: boolean
   onSwitch: (change: { id: string; enabled: boolean }) => void
+  speakerName: string | null
+  switchingTo: string | null
+  onSelectSpeaker: (name: string) => void
   onClose: () => void
   isStopPending: boolean
   errors: (Error | null)[]
@@ -18,6 +22,9 @@ export function Settings({
   isStopPending,
   errors,
   onSwitch,
+  speakerName,
+  switchingTo,
+  onSelectSpeaker,
   onClose,
 }: SettingsProps) {
   return (
@@ -49,6 +56,13 @@ export function Settings({
           </li>
         ))}
       </ul>
+      {speakerName && (
+        <SpeakerSetting
+          current={speakerName}
+          switchingTo={switchingTo}
+          onSelect={onSelectSpeaker}
+        />
+      )}
       {isStopPending && <StopWarning />}
       <ErrorText errors={errors} />
     </Sheet>

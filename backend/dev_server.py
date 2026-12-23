@@ -30,6 +30,7 @@ from main import (  # noqa: E402
 )
 from services.card_mapping_service import CardMappingService  # noqa: E402
 from services.rfid_service import RFIDService  # noqa: E402
+from services.settings_service import SettingsService  # noqa: E402
 
 
 def parse_names(value: str) -> FrozenSet[str]:
@@ -55,7 +56,10 @@ def create_real_speaker(name: str) -> GuardedSonosService:
     return GuardedSonosService(name, PROTECTED_SPEAKERS, **SONOS_OPTIONS)
 
 
-def create_speaker(card_mappings: CardMappingService) -> SwitchableSpeaker:
+def create_speaker(
+    card_mappings: CardMappingService, settings: SettingsService
+) -> SwitchableSpeaker:
+    """Starts simulated every run, so the choice goes in the session, not settings"""
     session = load_session(SESSION_FILE)
 
     def remember(**changes: Any) -> None:

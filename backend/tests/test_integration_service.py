@@ -5,7 +5,8 @@ import pytest
 from services.card_mapping_service import CardMapping
 from services.feature_service import FEATURES, MUSIC, Feature, FeatureService
 from services.integration_service import IntegrationService, TapResult
-from services.sonos_service import SonosState
+from services.settings_service import SettingsNotSavedError, SettingsService
+from services.sonos_service import SonosState, SpeakerUnreachableError
 
 CARD_A = "111"
 CARD_B = "222"
@@ -17,6 +18,10 @@ class FakeSonos:
 
     def __init__(self):
         self.online = True
+        self.speaker_name = "Bedroom"
+        self.nearby = ["Bedroom", "Office"]
+        self.select_error = None
+        self.on_state = None
         self.playback_state = "STOPPED"
         self.played = []
         self.commands = []
@@ -37,6 +42,18 @@ class FakeSonos:
     async def get_playback_state(self):
         self._require_online()
         return self.playback_state
+
+    async def selectable_speakers(self):
+        return self.nearby
+
+    async def select(self, name):
+        self.commands.append(f"select {name}")
+        self.speaker_name = name
+        self.playback_state = "STOPPED"
+        if self.on_state:
+            await self.on_state(SonosState(name, True))
+        if self.select_error:
+            raise self.select_error
 
     async def pause(self):
         self.commands.append("pause")
@@ -91,7 +108,8 @@ def sockets():
 
 @pytest.fixture
 def features(tmp_path):
-    return FeatureService(str(tmp_path / "settings.json"), (*FEATURES, LIGHTS))
+    settings = SettingsService(str(tmp_path / "settings.json"))
+    return FeatureService(settings, (*FEATURES, LIGHTS))
 
 
 @pytest.fixture
@@ -307,10 +325,10 @@ def test_a_pending_stop_can_be_called_off(service, set_music, report, sonos, for
 def test_music_turns_off_even_if_the_choice_is_not_saved(
     tap, set_music, sonos, features, monkeypatch
 ):
-    def fail():
-        raise OSError("disk full")
+    def fail(key, value):
+        raise SettingsNotSavedError("disk full")
 
-    monkeypatch.setattr(features, "_save", fail)
+    monkeypatch.setattr(features._settings, "save", fail)
     tap(CARD_A)
     assert "Couldn't save" in set_music(False)[0]
     assert sonos.playback_state == "STOPPED"
@@ -343,3 +361,86 @@ def test_a_new_page_gets_the_current_state_at_once(service, report, sockets):
     asyncio.run(service.send_current_state(None))
     assert [m["type"] for m in sockets.messages] == ["features", "sonos_state"]
     assert sockets.messages[1]["volume"] == 14
+
+
+@pytest.fixture
+def select_speaker(service, sonos):
+    sonos.on_state = service.handle_sonos_state
+    # Waiting for itself would hang the hub, so don't let it hang the tests
+    return lambda name: asyncio.run(asyncio.wait_for(service.select_speaker(name), 1))
+
+
+def test_switching_speaker_stops_the_old_one_first(tap, select_speaker, sonos):
+    tap(CARD_A)
+    assert select_speaker("Office") == []
+    assert sonos.commands == ["stop", "select Office"]
+
+
+def test_switching_speaker_leaves_an_idle_one_alone(select_speaker, sonos):
+    """Stopping also clears the queue, which may be someone else's"""
+    select_speaker("Office")
+    assert sonos.commands == ["select Office"]
+
+
+def test_the_same_card_plays_on_the_new_speaker(tap, select_speaker, sonos):
+    tap(CARD_A)
+    select_speaker("Office")
+    sonos.playback_state = "PLAYING"  # for another reason than the card
+    tap(CARD_A)
+    assert sonos.played == ["a", "a"]
+
+
+def test_a_speaker_that_cannot_be_found_changes_nothing(tap, select_speaker, sonos):
+    tap(CARD_A)
+    with pytest.raises(SpeakerUnreachableError, match="Den"):
+        select_speaker("Den")
+    assert sonos.commands == []
+
+
+def test_choosing_the_current_speaker_does_not_interrupt_it(
+    tap, select_speaker, sonos
+):
+    tap(CARD_A)
+    assert select_speaker("Bedroom") == []
+    assert sonos.commands == []
+
+
+def test_can_switch_away_from_an_unreachable_speaker(select_speaker, sonos):
+    sonos.online = False
+    [warning] = select_speaker("Office")
+    assert "Bedroom" in warning
+    assert sonos.speaker_name == "Office"
+
+
+def test_switching_speaker_calls_off_a_pending_stop(
+    set_music, select_speaker, sonos, stop_pending
+):
+    """The new speaker did nothing wrong, and the old one is out of reach"""
+    sonos.online = False
+    set_music(False)
+    assert stop_pending()
+    sonos.commands.clear()
+    select_speaker("Office")
+    assert sonos.commands == ["select Office"]
+    assert not stop_pending()
+
+
+def test_a_speaker_choice_that_is_not_saved_still_applies(select_speaker, sonos):
+    sonos.select_error = SettingsNotSavedError("disk full")
+    assert "Couldn't save" in select_speaker("Office")[0]
+    assert sonos.speaker_name == "Office"
+
+
+def test_switching_speaker_waits_for_a_tap_that_is_still_starting(service, sonos):
+    async def scenario():
+        sonos.may_play = asyncio.Event()
+        starting = asyncio.create_task(service.handle_card_read(CARD_A))
+        await asyncio.sleep(0)
+        switching = asyncio.create_task(service.select_speaker("Office"))
+        await asyncio.sleep(0.01)
+        assert sonos.speaker_name == "Bedroom"
+        sonos.may_play.set()
+        await asyncio.gather(starting, switching)
+
+    asyncio.run(scenario())
+    assert sonos.commands == ["stop", "select Office"]

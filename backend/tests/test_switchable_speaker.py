@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from dev import switchable_speaker
 from dev.switchable_speaker import (
     ConfirmationRequiredError,
     GuardedSonosService,
@@ -183,12 +182,12 @@ def test_unknown_commands_are_an_attribute_error(make_speaker):
 
 def test_discovery_lists_each_name_once(monkeypatch):
     devices = [SimpleNamespace(player_name=n) for n in (OFFICE, "Den", OFFICE)]
-    monkeypatch.setattr(switchable_speaker.soco, "discover", lambda timeout: devices)
+    monkeypatch.setattr("soco.discover", lambda timeout: devices)
     assert discover_speaker_names() == ["Den", OFFICE]
 
 
 def test_discovery_handles_no_speakers(monkeypatch):
-    monkeypatch.setattr(switchable_speaker.soco, "discover", lambda timeout: None)
+    monkeypatch.setattr("soco.discover", lambda timeout: None)
     assert discover_speaker_names() == []
 
 
@@ -202,7 +201,7 @@ def test_speakers_and_discovery_never_use_soco_at_once(monkeypatch):
         time.sleep(0.02)
         active.pop()
 
-    monkeypatch.setattr(switchable_speaker.soco, "discover", use_soco)
+    monkeypatch.setattr("soco.discover", use_soco)
 
     async def scenario():
         services = [GuardedSonosService(n, PROTECTED) for n in (OFFICE, "Den")]
@@ -224,7 +223,7 @@ def test_switching_does_not_cancel_a_search(monkeypatch):
         release.wait(1)
         return [SimpleNamespace(player_name=OFFICE)]
 
-    monkeypatch.setattr(switchable_speaker.soco, "discover", discover)
+    monkeypatch.setattr("soco.discover", discover)
 
     async def scenario():
         speaker = SwitchableSpeaker(

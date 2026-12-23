@@ -159,6 +159,37 @@ def test_protected_speakers_are_flagged(client, monkeypatch):
     }
 
 
+def choose_on_phone(client, name):
+    return client.put("/api/speaker", json={"name": name})
+
+
+@pytest.fixture
+def nearby(monkeypatch):
+    monkeypatch.setattr(
+        switchable_speaker, "discover_speaker_names", lambda: [NURSERY, OFFICE]
+    )
+
+
+def test_the_phone_page_is_not_offered_protected_speakers(client, nearby):
+    speakers = client.get("/api/speakers").json()["speakers"]
+    assert speakers == [SimulatedSpeaker.speaker_name, OFFICE]
+    assert choose_on_phone(client, NURSERY).status_code == 404
+    assert client.get("/dev/speaker").json()["name"] is None
+
+
+def test_the_phone_page_can_switch_to_a_real_speaker_and_back(client, nearby):
+    assert choose_on_phone(client, OFFICE).status_code == 200
+    assert client.get("/dev/speaker").json()["name"] == OFFICE
+    assert choose_on_phone(client, SimulatedSpeaker.speaker_name).status_code == 200
+    assert client.get("/dev/speaker").json()["name"] is None
+
+
+def test_a_speaker_chosen_in_development_is_not_saved(client, nearby, tmp_path):
+    """The real app, run from the same folder, would start playing on it"""
+    choose_on_phone(client, OFFICE)
+    assert not (tmp_path / "settings.json").exists()
+
+
 def test_failed_discovery_is_reported(client, monkeypatch):
     def fail():
         raise ConnectionError("network is down")
