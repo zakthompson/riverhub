@@ -1,54 +1,37 @@
-import { useWebSocket } from './hooks/useWebSocket'
 import { useSonosState } from './hooks/useSonosState'
 import { MediaControls } from './components/MediaControls'
 import { Clock } from './components/Clock'
-import './App.css'
+import { SpeakerUnreachable } from './components/SpeakerUnreachable'
+import { webSocketClient } from './services/websocket'
 
 function App() {
-  const { sendMessage } = useWebSocket(10)
-  const { sonosState } = useSonosState()
+  const sonosState = useSonosState()
 
-  const handlePlay = () => {
-    sendMessage({ type: 'sonos_play' })
-  }
-
-  const handlePause = () => {
-    sendMessage({ type: 'sonos_pause' })
-  }
-
-  const handleNext = () => {
-    sendMessage({ type: 'sonos_next' })
-  }
-
-  const handlePrevious = () => {
-    sendMessage({ type: 'sonos_previous' })
-  }
-
-  const handleStop = () => {
-    sendMessage({ type: 'sonos_stop' })
-  }
-
-  const handleVolumeChange = (volume: number) => {
-    sendMessage({ type: 'sonos_volume', volume })
-  }
-
-  // Show MediaControls when there's an active track
-  if (sonosState?.currentTrack) {
+  if (!sonosState?.isReachable) {
     return (
-      <MediaControls
-        sonosState={sonosState}
-        onPlay={handlePlay}
-        onPause={handlePause}
-        onNext={handleNext}
-        onPrevious={handlePrevious}
-        onStop={handleStop}
-        onVolumeChange={handleVolumeChange}
-      />
+      <>
+        <Clock />
+        <SpeakerUnreachable />
+      </>
     )
   }
 
-  // Show Clock when idle (no music playing)
-  return <Clock />
+  // A finished or stopped queue still has a track loaded; paused music keeps its controls
+  if (!sonosState.currentTrack || sonosState.playbackState === 'STOPPED') {
+    return <Clock />
+  }
+
+  return (
+    <MediaControls
+      sonosState={sonosState}
+      onPlay={() => webSocketClient.send({ type: 'sonos_play' })}
+      onPause={() => webSocketClient.send({ type: 'sonos_pause' })}
+      onNext={() => webSocketClient.send({ type: 'sonos_next' })}
+      onPrevious={() => webSocketClient.send({ type: 'sonos_previous' })}
+      onStop={() => webSocketClient.send({ type: 'sonos_stop' })}
+      onVolumeChange={(volume) => webSocketClient.send({ type: 'sonos_volume', volume })}
+    />
+  )
 }
 
 export default App

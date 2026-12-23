@@ -1,32 +1,31 @@
-export type WebSocketStatus = 'connecting' | 'connected' | 'disconnected' | 'error'
-
 // Sonos types
 export interface TrackInfo {
   title: string
   artist: string
   album: string
   albumArtUri?: string
-  duration?: number
-  position?: number
+  duration?: string
+  position?: string
 }
 
-export type PlaybackState = 'playing' | 'paused' | 'stopped' | 'transitioning'
+export type PlaybackState = 'PLAYING' | 'PAUSED_PLAYBACK' | 'STOPPED' | 'TRANSITIONING'
 
 // Incoming messages (from backend)
 export interface CardReadMessage {
   type: 'card_read'
   cardId: string
-  data: string
+  data: string | null
   timestamp: number
 }
 
 export interface SonosStateMessage {
   type: 'sonos_state'
+  isReachable: boolean
   isPlaying: boolean
   currentTrack: TrackInfo | null
   playbackState: PlaybackState
   volume: number
-  speakerName: string | null
+  speakerName: string
 }
 
 export interface WriteCompleteMessage {
@@ -37,7 +36,7 @@ export interface WriteCompleteMessage {
 
 export interface ErrorMessage {
   type: 'error'
-  source: 'sonos' | 'rfid' | 'system'
+  source: string
   message: string
   code?: string
 }

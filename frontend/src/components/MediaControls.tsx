@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useOptimisticValue } from '../hooks/useOptimisticValue'
 import type { SonosStateMessage } from '../types/websocket'
+
+const VOLUME_STEP = 2
 
 interface MediaControlsProps {
   sonosState: SonosStateMessage
@@ -20,48 +22,21 @@ export function MediaControls({
   onStop,
   onVolumeChange,
 }: MediaControlsProps) {
-  const [pendingIsPlaying, setPendingIsPlaying] = useState<boolean | null>(null)
-  const [pendingVolume, setPendingVolume] = useState<number | null>(null)
-
-  // Derive display state: use pending value if it differs from server state
-  // Once server state catches up, automatically use server state instead
-  const displayIsPlaying =
-    pendingIsPlaying !== null && pendingIsPlaying !== sonosState.isPlaying
-      ? pendingIsPlaying
-      : sonosState.isPlaying
-
-  const displayVolume =
-    pendingVolume !== null && Math.abs(pendingVolume - sonosState.volume) >= 2
-      ? pendingVolume
-      : sonosState.volume
+  const [isPlaying, setIsPlaying] = useOptimisticValue(sonosState.isPlaying)
+  const [volume, setVolume] = useOptimisticValue(sonosState.volume)
 
   const handlePlayPause = () => {
-    const newState = !displayIsPlaying
-    setPendingIsPlaying(newState)
-    if (newState) {
-      onPlay()
-    } else {
+    setIsPlaying(!isPlaying)
+    if (isPlaying) {
       onPause()
+    } else {
+      onPlay()
     }
   }
 
-  const handleNext = () => {
-    onNext()
-  }
-
-  const handlePrevious = () => {
-    onPrevious()
-  }
-
-  const handleVolumeUp = () => {
-    const newVolume = Math.min(100, displayVolume + 2)
-    setPendingVolume(newVolume)
-    onVolumeChange(newVolume)
-  }
-
-  const handleVolumeDown = () => {
-    const newVolume = Math.max(0, displayVolume - 2)
-    setPendingVolume(newVolume)
+  const changeVolume = (delta: number) => {
+    const newVolume = Math.max(0, Math.min(100, volume + delta))
+    setVolume(newVolume)
     onVolumeChange(newVolume)
   }
 
@@ -129,7 +104,7 @@ export function MediaControls({
           {/* Playback Controls */}
           <div className="flex items-center gap-6">
             <button
-              onClick={handlePrevious}
+              onClick={onPrevious}
               className="flex h-20 w-20 items-center justify-center rounded-full bg-white/10 backdrop-blur-sm transition-all hover:bg-white/20 active:scale-95"
               aria-label="Previous track"
             >
@@ -141,9 +116,9 @@ export function MediaControls({
             <button
               onClick={handlePlayPause}
               className="flex h-28 w-28 items-center justify-center rounded-full bg-white text-pink-500 shadow-xl transition-all hover:scale-105 active:scale-95"
-              aria-label={displayIsPlaying ? 'Pause' : 'Play'}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
             >
-              {displayIsPlaying ? (
+              {isPlaying ? (
                 <svg className="h-14 w-14" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z" />
                 </svg>
@@ -155,7 +130,7 @@ export function MediaControls({
             </button>
 
             <button
-              onClick={handleNext}
+              onClick={onNext}
               className="flex h-20 w-20 items-center justify-center rounded-full bg-white/10 backdrop-blur-sm transition-all hover:bg-white/20 active:scale-95"
               aria-label="Next track"
             >
@@ -174,11 +149,11 @@ export function MediaControls({
                 </svg>
                 <span className="text-lg font-semibold">Volume</span>
               </div>
-              <span className="text-2xl font-bold">{displayVolume}%</span>
+              <span className="text-2xl font-bold">{volume}%</span>
             </div>
             <div className="flex items-center gap-4">
               <button
-                onClick={handleVolumeDown}
+                onClick={() => changeVolume(-VOLUME_STEP)}
                 className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10 transition-all hover:bg-white/20 active:scale-95"
                 aria-label="Volume down"
               >
@@ -190,12 +165,12 @@ export function MediaControls({
                 <div
                   className="h-3 rounded-full bg-white/20"
                   style={{
-                    background: `linear-gradient(to right, white ${displayVolume}%, rgba(255,255,255,0.2) ${displayVolume}%)`,
+                    background: `linear-gradient(to right, white ${volume}%, rgba(255,255,255,0.2) ${volume}%)`,
                   }}
                 />
               </div>
               <button
-                onClick={handleVolumeUp}
+                onClick={() => changeVolume(VOLUME_STEP)}
                 className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10 transition-all hover:bg-white/20 active:scale-95"
                 aria-label="Volume up"
               >
