@@ -91,6 +91,12 @@ class RFIDService:
             # Small delay between polls
             await asyncio.sleep(self.poll_interval)
 
+    def tap(self, card_id: str) -> None:
+        """Pretend a card was tapped (mock mode only)"""
+        if self.mode != "mock":
+            raise RuntimeError("Taps can only be simulated in mock mode")
+        self.reader.implementation.tap(card_id)
+
     async def write_card(self, data: str) -> bool:
         """Write data to RFID card"""
         if not self.reader:

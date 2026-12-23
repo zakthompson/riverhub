@@ -17,7 +17,7 @@ Environment variables (read by `backend/main.py`):
 
 - `RFID_MODE`: `real` or `mock` (default: `mock`)
   - `real`: Use actual RC522 hardware (Raspberry Pi only)
-  - `mock`: Generate mock card reads for development
+  - `mock`: Read cards only when a tap is simulated
 - `RFID_POLL_INTERVAL`: Polling interval in seconds (default: `0.5`)
 - `RFID_REMOVAL_SECONDS`: How long a card must be unseen to count as lifted (default: `2.0`). A card left on the reader is reported once.
 
@@ -46,11 +46,9 @@ success = reader.write_card("spotify:playlist:abc123")
 
 ## Mock Reader
 
-The mock reader generates realistic card reads for development:
-
-- Provides 3 mock card IDs: `mock123`, `mock456`, `mock789`
-- Each mock card has associated Spotify playlist URLs
-- Taps the next card in rotation every 5 seconds
+The mock reader stays silent until it is told a card was tapped, with
+`RFIDService.tap(card_id)`. The dev page's Tap buttons use this. A tap then goes
+through the same polling and repeat-tap rules as a real one.
 
 ## Real Reader (Raspberry Pi)
 

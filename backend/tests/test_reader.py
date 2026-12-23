@@ -2,6 +2,7 @@ import pytest
 
 import reader
 from reader import RFIDReader
+from services.rfid_service import RFIDService
 
 CARD = ("111", "text")
 OTHER_CARD = ("222", "text")
@@ -64,3 +65,47 @@ def test_second_try_after_a_short_pause_counts(poll):
     for _ in range(4):
         poll(None)
     assert poll(CARD) == CARD
+
+
+@pytest.fixture
+def mock_rfid(clock):
+    return RFIDReader(mode="mock", removal_seconds=2.0)
+
+
+def test_mock_reader_is_silent_until_tapped(mock_rfid):
+    assert [mock_rfid.read_card() for _ in range(20)] == [None] * 20
+    mock_rfid.implementation.tap("111")
+    assert mock_rfid.read_card() == ("111", "")
+    assert mock_rfid.read_card() is None
+
+
+def test_mock_reader_keeps_only_the_latest_waiting_tap(mock_rfid):
+    mock_rfid.implementation.tap("111")
+    mock_rfid.implementation.tap("222")
+    assert mock_rfid.read_card() == ("222", "")
+    assert mock_rfid.read_card() is None
+
+
+def test_quick_repeat_tap_is_ignored_like_on_the_hub(mock_rfid, clock):
+    mock_rfid.implementation.tap("111")
+    assert mock_rfid.read_card() == ("111", "")
+    assert mock_rfid.read_card() is None
+    mock_rfid.implementation.tap("111")
+    assert mock_rfid.read_card() is None
+    assert mock_rfid.read_card() is None
+    clock["time"] += 2.0
+    mock_rfid.implementation.tap("111")
+    assert mock_rfid.read_card() == ("111", "")
+
+
+def test_service_passes_taps_to_the_mock_reader(clock):
+    service = RFIDService(mode="mock")
+    service.tap("111")
+    assert service.reader.read_card() == ("111", "")
+
+
+def test_service_refuses_to_fake_taps_on_real_hardware():
+    service = RFIDService(mode="mock")
+    service.mode = "real"
+    with pytest.raises(RuntimeError):
+        service.tap("111")
