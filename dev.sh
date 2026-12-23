@@ -229,7 +229,7 @@ main() {
     log "  - Hot reload: Python files (*.py)"
     log "  - Port: 8765"
     venv/bin/python -m uvicorn "$BACKEND_APP" --reload --reload-exclude "tests/*" \
-        --host 0.0.0.0 --port 8765 &
+        --no-access-log --host 0.0.0.0 --port 8765 &
     BACKEND_PID=$!
 
     # Give backend a moment to start
