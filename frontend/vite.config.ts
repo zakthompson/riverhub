@@ -10,7 +10,7 @@ export default defineConfig({
   plugins: [react()],
   build: {
     // dev.html is left out on purpose: it never runs on the hub
-    rollupOptions: { input: ['index.html'] },
+    rollupOptions: { input: ['index.html', 'remote.html'] },
   },
   server: {
     // Lets a phone on the same network open the pages

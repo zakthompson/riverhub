@@ -1,0 +1,20 @@
+@import 'tailwindcss';
+@import '../controls.css';
+
+@layer base {
+  body {
+    @apply bg-slate-950 text-slate-100;
+    /* Quick taps on a button shouldn't zoom the page */
+    touch-action: manipulation;
+  }
+}
+
+@layer components {
+  /* Sized for thumbs. iOS zooms in on fields with text smaller than 16px. */
+  .button {
+    @apply min-h-11 px-4 text-base;
+  }
+  .field {
+    @apply min-h-11 text-base;
+  }
+}

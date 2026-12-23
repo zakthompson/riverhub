@@ -1,0 +1,111 @@
+import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { ErrorText } from '../components/ErrorText'
+import { Icon } from '../components/Icon'
+import { useHubMessages } from '../hooks/useHubMessages'
+import { useHubState } from '../hooks/useHubState'
+import { setFeature, type Card } from '../services/api'
+import { AddCard } from './AddCard'
+import { CardList } from './CardList'
+import { EditCard } from './EditCard'
+import { NowPlaying } from './NowPlaying'
+import { Settings } from './Settings'
+import { useNotice } from './useNotice'
+
+type OpenSheet = { name: 'settings' } | { name: 'add' } | { name: 'edit'; card: Card }
+
+export function RemotePage() {
+  const { speaker, features } = useHubState()
+  const [sheet, setSheet] = useState<OpenSheet | null>(null)
+  const [newCardId, setNewCardId] = useState<string | null>(null)
+  const [notice, showNotice] = useNotice()
+  // Lives here so that its outcome still shows up if Settings is closed meanwhile
+  const switchFeature = useMutation({ mutationFn: setFeature })
+
+  const isAdding = sheet?.name === 'add'
+
+  useHubMessages((message) => {
+    if (message.type === 'card_read' && message.error) {
+      // Don't swap the card under a form that is being filled in
+      if (!isAdding || !newCardId) setNewCardId(message.cardId)
+    } else if (message.type === 'error' && message.source === 'system') {
+      showNotice(message.message, true)
+    }
+  })
+
+  const closeSheet = () => setSheet(null)
+  const finishAdding = () => {
+    closeSheet()
+    setNewCardId(null)
+  }
+
+  const problems = (
+    <ErrorText
+      errors={[
+        switchFeature.error,
+        ...(switchFeature.data?.warnings ?? []).map((warning) => new Error(warning)),
+      ]}
+    />
+  )
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-lg flex-col gap-6 p-4 pb-24">
+      <header className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">RiverHub</h1>
+        <button
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-800"
+          onClick={() => setSheet({ name: 'settings' })}
+          aria-label="Settings"
+        >
+          <Icon name="settings" className="h-6 w-6" />
+        </button>
+      </header>
+
+      <NowPlaying speaker={speaker} features={features} />
+      {problems}
+
+      {newCardId && !isAdding && (
+        <div role="alert" className="flex items-center gap-2 rounded-2xl bg-blue-900 p-3">
+          <p className="flex-1">A new card was tapped on the hub</p>
+          <button className="button button-primary" onClick={() => setSheet({ name: 'add' })}>
+            Set up
+          </button>
+          <button className="button" onClick={() => setNewCardId(null)}>
+            Ignore
+          </button>
+        </div>
+      )}
+
+      <CardList
+        features={features}
+        onAdd={() => {
+          setNewCardId(null)
+          setSheet({ name: 'add' })
+        }}
+        onEdit={(card) => setSheet({ name: 'edit', card })}
+        showNotice={showNotice}
+      />
+
+      {notice && (
+        <p
+          role="status"
+          className={`fixed inset-x-4 bottom-4 mx-auto max-w-lg rounded-xl p-4 shadow-2xl ${notice.isError ? 'bg-red-800' : 'bg-slate-700'}`}
+        >
+          {notice.text}
+        </p>
+      )}
+
+      {sheet?.name === 'settings' && (
+        <Settings
+          features={features}
+          isSwitching={switchFeature.isPending}
+          onSwitch={switchFeature.mutate}
+          onClose={closeSheet}
+          problems={problems}
+        />
+      )}
+      {isAdding && <AddCard cardId={newCardId} onClose={finishAdding} />}
+      {sheet?.name === 'edit' && <EditCard card={sheet.card} onClose={closeSheet} />}
+    </main>
+  )
+}
