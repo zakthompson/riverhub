@@ -1,6 +1,6 @@
 # Remote control and feature switches design
 
-Status: awaiting Zak's approval, 2026-12-23
+Status: approved by Zak, 2026-12-23
 
 "The hub" is the Raspberry Pi in River's room. "The hub's screen" is its
 touchscreen, which River uses. "The phone page" is what this adds, for Zak.
