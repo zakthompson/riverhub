@@ -54,11 +54,15 @@ Zak approved approach 1 along with the design.
 - **Taps:** a tap goes through the simulated reader and the normal polling path.
   A repeat tap within about 2 seconds is ignored, as on the hub. This replaces
   the mock reader that taps made-up cards every 5 seconds.
-- **Speaker:** always starts on None. Choosing a protected speaker (Nursery
+- **Speaker:** each `./dev.sh` run starts on None. Choosing a protected speaker (Nursery
   Speaker by default, configurable) asks for confirmation, and the backend
   rejects the change without it.
 - **None:** a pretend speaker supporting play, pause, next, previous, stop and
   volume. It shows the card's name with made-up tracks.
+- **Reloads:** backend files change often, so a hot reload keeps the chosen
+  speaker (including a protected one already confirmed in this run) and the
+  pretend speaker's track, playback state and volume. Reloading never sends the
+  speaker a command. (Zak's request, 2026-12-23)
 - **Cards:** edits are saved only on the Mac. A pull adds and updates the hub's
   cards and keeps any others in the local list.
 - **Errors:** an unreachable hub, a failed card save or a missing speaker shows a

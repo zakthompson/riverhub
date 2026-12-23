@@ -16,7 +16,7 @@
 - Never write to, deploy to or restart anything on the Pi. The only hub request is `GET /api/cards`.
 - `uvicorn main:app` must behave as it does today and expose no `/dev` route. `vite build` must not include the dev page.
 - `main.py`, `services/` and `lib/` stay Python 3.9 compatible (`Optional[X]`, not `X | None`).
-- Preview size is 1280x720. The speaker always starts on None.
+- Preview size is 1280x720. Each `./dev.sh` run starts on None; a backend reload keeps the chosen speaker and the pretend speaker's playback, and never sends a real speaker a command.
 - Default hub address: `http://riverhub.local:8765`. Default protected speaker: `Nursery Speaker`.
 - Follow `CLAUDE.md`: simplest working solution, small functions, comments only for the non-obvious.
 - Backend commands run in `backend/`, frontend commands in `frontend/`. Commit messages carry no attribution lines.
@@ -39,6 +39,7 @@
 | `backend/dev/simulated_speaker.py` | The pretend speaker behind "None" |
 | `backend/dev/switchable_speaker.py` | Speaker switching, nursery protection, discovery |
 | `backend/dev/hub.py` | Fetch cards from the hub |
+| `backend/dev/session.py` | What survives a backend reload |
 | `backend/dev/routes.py`, `backend/dev_server.py` | `/dev/*` API and dev entry point |
 | `frontend/dev.html`, `frontend/src/dev/*` | The dev page |
 
@@ -142,7 +143,18 @@ def test_quick_repeat_tap_is_ignored_like_on_the_hub(clock):
 
 **Interfaces — consumes:** `SonosState`, `TrackInfo`, `extract_title_from_url` from `services.sonos_service`; `URL_PREFIX`, `TITLE_PREFIX` from `services.integration_service`.
 
-**Produces:** `SimulatedSpeaker(card_mappings: CardMappingService, poll_interval: float = 1.5)` with the public methods of `SonosService` that `IntegrationService` and `main.py` use, plus `state() -> SonosState`. `speaker_name` is `"Simulated speaker"`.
+**Produces:**
+
+```python
+@dataclass(frozen=True)
+class SimulatedPlayback:
+    name: Optional[str] = None      # None when nothing is loaded
+    track_number: int = 1
+    playback_state: str = STATE_STOPPED
+    volume: int = 20
+```
+
+`SimulatedSpeaker(card_mappings: CardMappingService, poll_interval: float = 1.5, playback: SimulatedPlayback = SimulatedPlayback(), on_change: Callable[[SimulatedPlayback], None] = lambda _: None)` with the public methods of `SonosService` that `IntegrationService` and `main.py` use, plus `state() -> SonosState`. `speaker_name` is `"Simulated speaker"`.
 
 Values: 5 tracks, titled `"{name} – Track {n}"`, artist `"Simulated artist"`, album `{name}`; starting volume 20; favorites are an empty list.
 
@@ -158,6 +170,8 @@ def test_next_and_previous_stop_at_the_ends     # previous on track 1 stays on 1
 def test_stop_clears_the_track            # STOPPED, current_track is None
 def test_play_with_nothing_loaded_does_nothing  # still STOPPED
 def test_volume                           # set_volume(35) -> 35
+def test_resumes_saved_playback           # playback=SimulatedPlayback("Moana", 3, "PLAYING", 35) -> title "Moana – Track 3", volume 35
+def test_reports_each_change              # play_url then set_volume(35) -> on_change got both, the last with volume 35
 def test_polling_reports_state            # start_polling(cb) with poll_interval=0.01 -> cb gets a reachable SonosState
 ```
 
@@ -187,7 +201,8 @@ class SwitchableSpeaker:
     selected: Optional[str]       # None means the simulated speaker
     speaker_name: str             # of the current speaker
     def __init__(self, create_simulated: Callable[[], SimulatedSpeaker],
-                 create_real: Callable[[str], SonosService], protected: FrozenSet[str])
+                 create_real: Callable[[str], SonosService], protected: FrozenSet[str],
+                 selected: Optional[str] = None)   # already confirmed earlier in this run
     def needs_confirmation(self, name: str) -> bool
     async def select(self, name: Optional[str], confirmed: bool = False) -> None
     async def list_speakers(self) -> List[str]
@@ -203,6 +218,7 @@ def test_refuses_commands_while_grouped_with_a_protected_speaker
 def test_allows_commands_when_not_grouped         # play recorded, group cache cleared first
 def test_a_protected_speaker_chosen_on_purpose_works   # speaker_name "Nursery Speaker": play recorded
 def test_starts_on_the_simulated_speaker          # selected is None
+def test_can_start_on_a_restored_speaker          # selected="Office": create_real called, no commands sent
 def test_protected_speaker_needs_confirmation     # select raises ConfirmationRequiredError, selection unchanged;
                                                   # with confirmed=True it is selected
 def test_switching_moves_polling_and_commands     # old stop_polling called, new start_polling gets the same callback,
@@ -245,7 +261,7 @@ def test_merge_updates_and_keeps_local_cards
 
 ### Task 6: Dev server
 
-**Files:** Create `backend/dev/routes.py`, `backend/dev_server.py`. Modify `dev.sh`, `backend/.env.example`. Test: `backend/tests/test_dev_server.py`.
+**Files:** Create `backend/dev/session.py`, `backend/dev/routes.py`, `backend/dev_server.py`. Modify `dev.sh`, `backend/.env.example`. Test: `backend/tests/test_dev_server.py`.
 
 **Interfaces — consumes:** everything above. **Produces:** `create_dev_app() -> FastAPI`, `app`, and this API:
 
@@ -256,6 +272,8 @@ def test_merge_updates_and_keeps_local_cards
 | `PUT /dev/speaker` with `{"name": "Office", "confirmed": false}` | same as `GET /dev/speaker`; 409 if confirmation is needed |
 | `POST /dev/cards/{card_id}/tap` | `{"success": true}` |
 | `POST /dev/cards/pull` | `{"pulled": 15, "total": 17}`; 502 with the reason if the hub is unusable |
+
+`session.py` produces `Session(speaker: Optional[str] = None, playback: SimulatedPlayback = SimulatedPlayback())`, `load_session(path: Optional[Path]) -> Session` and `save_session(path: Optional[Path], session: Session) -> None`. The path comes from `DEV_SESSION_FILE`, which `dev.sh` sets to a new temporary file on each run, so it outlives reloads but not the run. With no path, a missing or empty file, or unreadable contents (logged), the session is the default.
 
 New settings: `HUB_URL` and `PROTECTED_SPEAKERS` (comma-separated, spaces trimmed), with the defaults from Global Constraints.
 
@@ -268,6 +286,11 @@ def test_tapping_an_unknown_card_is_reported     # card_read with error "Card no
 def test_same_card_plays_after_switching_speaker
     # tap 1 on None until PLAYING, PUT Office, tap 1 -> card_read without "ignored",
     # then sonos_state PLAYING with speakerName "Office"
+def test_speaker_and_playback_survive_a_reload
+    # same session file, new create_dev_app: tap 1 on None, reload -> sonos_state PLAYING "Moana – Track 1";
+    # PUT Office, reload -> GET /dev/speaker name "Office"
+def test_new_run_starts_on_none                  # a different, empty session file -> name null
+def test_unreadable_session_starts_on_none       # file contains "{oops"
 def test_nursery_needs_confirmation              # 409, speaker still None; 200 with confirmed true
 def test_protected_speakers_are_flagged          # discovery patched to ["Nursery Speaker", "Office"]
 def test_pull_merges_hub_cards                   # fetch patched
@@ -276,7 +299,7 @@ def test_failed_pull_changes_nothing             # fetch raises HubUnavailableEr
 
 - [ ] **Step 2:** Run `venv/bin/python -m pytest tests/test_dev_server.py -v`. Expected: FAIL, no module.
 - [ ] **Step 3: Implement.** `dev_server.py` sets `os.environ["NODE_ENV"] = "development"` before importing `main`, always builds the reader in mock mode, and reads its module constants when `create_dev_app` runs. After `select` returns, the `PUT` route sets `services.integration.current_card_id = None`. Blocking hub calls go through `asyncio.to_thread`.
-- [ ] **Step 4:** In `dev.sh`, start `dev_server:app` on dev machines and keep `main:app` on the Pi. Print `http://localhost:5173/dev.html` as the page to open on dev machines. Add the two settings to `.env.example`, marked as used only by the dev server.
+- [ ] **Step 4:** In `dev.sh`, start `dev_server:app` on dev machines and keep `main:app` on the Pi. Print `http://localhost:5173/dev.html` as the page to open on dev machines. Create the session file with `mktemp`, export `DEV_SESSION_FILE`, and delete the file in `cleanup`. Add the two settings to `.env.example`, marked as used only by the dev server.
 - [ ] **Step 5:** Run `venv/bin/python -m pytest` and `bash -n ../dev.sh`. Expected: all pass, no output from `bash -n`.
 - [ ] **Step 6:** Commit: `Add a dev server that simulates the hub`.
 
@@ -301,7 +324,7 @@ There is no frontend test runner and this plan doesn't add one. The checks in St
 
 - [ ] **Step 1:** Run `npm install --save-dev @tanstack/react-query@^5`. It is a dev dependency because only the dev page uses it.
 - [ ] **Step 2: Preview.** `AppPreview` renders `<iframe src="/">` at 1280x720 and scales it with a CSS transform to fit its container, never above 1, using a `ResizeObserver`. `dev.css` imports Tailwind; the page must not import `index.css`, which turns off scrolling.
-- [ ] **Step 3: Speaker.** The options are None, the discovered speakers, and the current one if discovery missed it. Refetch `/dev/speaker` every 2 seconds, since a backend reload goes back to None. Choosing a speaker with `needsConfirmation` shows "Nursery Speaker will play out loud in that room." (using its name) with Switch and Cancel buttons inside the page, and sends `confirmed: true` only from Switch. Show "Looking for {name}…" while a selected speaker isn't reachable.
+- [ ] **Step 3: Speaker.** The options are None, the discovered speakers, and the current one if discovery missed it. Refetch `/dev/speaker` every 2 seconds, so the page recovers by itself after a backend reload. Choosing a speaker with `needsConfirmation` shows "Nursery Speaker will play out loud in that room." (using its name) with Switch and Cancel buttons inside the page, and sends `confirmed: true` only from Switch. Show "Looking for {name}…" while a selected speaker isn't reachable.
 - [ ] **Step 4: Cards.** The list shows the name, or the ID if there is none, and scrolls. The form has a name and a "Link or Sonos favorite name" field, both required and trimmed. A new card has type `sonos` and the ID `Date.now().toString()`; editing keeps the ID and type. Edit is disabled for cards whose data is an object. Refetch the list after every change, and show any failed request's message beside the control that caused it.
 - [ ] **Step 5: Tap result.** Add the optional fields the backend already sends to `CardReadMessage`: `name`, `error`, `ignored`, `reason`. `TapStatus` shows the latest of: "Tapped {name}", "{name}: already playing", "Card {id} isn't registered", or the text of an `error` message. Below it: "Tapping the same card again within about 2 seconds does nothing, as on the hub."
 - [ ] **Step 6: Static checks.** Run `npm run lint && npm run format:check && npm run type-check && npm run build`. Expected: no errors. Then `ls dist` shows no `dev.html`, and `grep -rl "dev/speaker" dist` prints nothing.
@@ -312,7 +335,9 @@ There is no frontend test runner and this plan doesn't add one. The checks in St
   - Adding, editing, tapping and removing a card works and survives a page reload.
   - Choosing Nursery Speaker asks first, and Cancel leaves None selected. **Do not press Switch.**
   - A card with object data, added to `card-mappings.json` by hand, is listed with Edit disabled. Remove it afterwards.
+  - While a card plays on None, `touch backend/main.py`: after the reload the same track is showing, and taps still work.
+  - Restarting `./dev.sh` goes back to None and the clock.
   - With the backend stopped, the page says it can't reach the dev server.
-- [ ] **Step 8:** Update `README.md`: the dev page in Quick Start and Development Workflow, the two new settings, the new files, and that a backend reload returns the speaker to None.
+- [ ] **Step 8:** Update `README.md`: the dev page in Quick Start and Development Workflow, the two new settings, the new files, and what survives a backend reload.
 - [ ] **Step 9:** Commit: `Add a dev page that stands in for the hub`.
 - [ ] **Step 10: Real speaker, only with Zak's go-ahead at that moment.** Ask which speaker is fine to use (never the Nursery Speaker). Select it, tap one card, check that it plays and the preview shows the real track and artwork, then stop it from the preview.
