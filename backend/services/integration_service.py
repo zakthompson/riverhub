@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from fastapi import WebSocket
 
@@ -17,7 +17,6 @@ logger = logging.getLogger(__name__)
 URL_PREFIX = "url:"
 TITLE_PREFIX = "title:"
 
-STOP_FAILED = "Couldn't stop the speaker. It will be stopped as soon as it's back."
 SAVE_FAILED = "Couldn't save this, so it will be undone when the hub restarts."
 
 
@@ -54,8 +53,8 @@ class IntegrationService:
         self.card_mappings = card_mappings
         self.features = features
         self.ws_manager = ws_manager
-        # The card that started the current music, if a card did
-        self.current_card_id: Optional[str] = None
+        # The card that started the current music, if a card did, and what it played
+        self._played_card: Optional[Tuple[str, Union[str, dict]]] = None
         # Real and remote taps, and stopping for good, take turns
         self._tap_lock = asyncio.Lock()
         # Music was turned off, but the speaker hasn't obeyed yet
@@ -100,7 +99,7 @@ class IntegrationService:
             )
             return TapResult(False, reason)
 
-        if await self._is_still_playing(card_id):
+        if await self._is_still_playing(card_id, mapping):
             logger.info(f"Card {card_id} is already playing, ignoring tap")
             await self.ws_manager.broadcast(
                 {**event, "ignored": True, "reason": "Already playing"}
@@ -111,10 +110,10 @@ class IntegrationService:
         await self.ws_manager.broadcast(event)
 
         # A failed action can leave the queue half replaced, so forget the old card
-        self.current_card_id = None
+        self._played_card = None
         try:
             await self.execute_card_action(mapping)
-            self.current_card_id = card_id
+            self._played_card = (card_id, mapping.data)
             return TapResult(True, f"Tapped {label}")
         except Exception as error:
             logger.error(f"Card {card_id} failed: {error}")
@@ -123,12 +122,12 @@ class IntegrationService:
             )
             return TapResult(False, str(error))
 
-    async def _is_still_playing(self, card_id: str) -> bool:
+    async def _is_still_playing(self, card_id: str, mapping: CardMapping) -> bool:
         """
         Check with the speaker rather than trusting memory: music may have been
         stopped, finished, or lost to an outage since the card was tapped.
         """
-        if card_id != self.current_card_id:
+        if (card_id, mapping.data) != self._played_card:
             return False
         try:
             return await self.sonos.get_playback_state() in ACTIVE_STATES
@@ -162,20 +161,19 @@ class IntegrationService:
 
         if feature_id == MUSIC:
             self._stop_pending = False
+            # The clock shouldn't have to wait for a slow speaker, or vice versa
+            await asyncio.gather(self._broadcast_features(), self._stop_music_if_off())
+        else:
+            await self._broadcast_features()
+        return warnings
 
-        # The clock shouldn't have to wait for a slow speaker, or the other way round
-        _, stopped = await asyncio.gather(
-            self.ws_manager.broadcast(self._features_message()),
-            self._stop_music_if_off(),
-        )
-        return warnings if stopped else [*warnings, STOP_FAILED]
-
-    async def _stop_music_if_off(self) -> bool:
-        """Stop the speaker if Music is off. False if it still has to be stopped."""
+    async def _stop_music_if_off(self) -> None:
+        """Stop the speaker if Music is off, or leave that pending if it can't be"""
+        was_pending = self._stop_pending
         async with self._tap_lock:
             if self.features.is_enabled(MUSIC):
-                return True
-            self.current_card_id = None
+                return
+            self._played_card = None
             try:
                 await self.sonos.stop()
                 self._stop_pending = False
@@ -183,15 +181,24 @@ class IntegrationService:
                 if not self._stop_pending:
                     logger.warning(f"Will stop the speaker when it's back: {error!r}")
                 self._stop_pending = True
-            return not self._stop_pending
+
+        if self._stop_pending != was_pending:
+            await self._broadcast_features()
 
     def forget_playback(self) -> None:
         """Start afresh, for when a different speaker takes over"""
-        self.current_card_id = None
+        self._played_card = None
         self._stop_pending = False
 
     def _features_message(self) -> Dict[str, Any]:
-        return {"type": "features", "features": self.features.describe()}
+        return {
+            "type": "features",
+            "features": self.features.describe(),
+            "stopPending": self._stop_pending,
+        }
+
+    async def _broadcast_features(self) -> None:
+        await self.ws_manager.broadcast(self._features_message())
 
     async def send_current_state(self, websocket: WebSocket) -> None:
         """Bring a newly connected page up to date without waiting for a change"""
@@ -249,7 +256,7 @@ class IntegrationService:
             elif msg_type == "sonos_volume":
                 await self.sonos.set_volume(message["volume"])
             elif msg_type == "sonos_play_url":
-                self.current_card_id = None
+                self._played_card = None
                 await self.sonos.play_url(message["url"])
             elif msg_type == "write_request":
                 success = await self.rfid.write_card(message["data"])

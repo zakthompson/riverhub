@@ -3,12 +3,13 @@ import asyncio
 import pytest
 
 from services.card_mapping_service import CardMapping
-from services.feature_service import MUSIC, FeatureService
+from services.feature_service import FEATURES, MUSIC, Feature, FeatureService
 from services.integration_service import IntegrationService, TapResult
 from services.sonos_service import SonosState
 
 CARD_A = "111"
 CARD_B = "222"
+LIGHTS = Feature("lights", "Lights", "Bedside lamp")
 
 
 class FakeSonos:
@@ -56,11 +57,12 @@ class FakeRfid:
 
 
 class FakeMappings:
-    cards = {
-        CARD_A: CardMapping("sonos", "url:a", "Moana"),
-        CARD_B: CardMapping("sonos", "url:b"),
-        "lights": CardMapping("lights", "on"),
-    }
+    def __init__(self):
+        self.cards = {
+            CARD_A: CardMapping("sonos", "url:a", "Moana"),
+            CARD_B: CardMapping("sonos", "url:b"),
+            "lights": CardMapping("lights", "on"),
+        }
 
     def get_mapping(self, card_id):
         return self.cards.get(card_id)
@@ -89,7 +91,7 @@ def sockets():
 
 @pytest.fixture
 def features(tmp_path):
-    return FeatureService(str(tmp_path / "settings.json"))
+    return FeatureService(str(tmp_path / "settings.json"), (*FEATURES, LIGHTS))
 
 
 @pytest.fixture
@@ -105,6 +107,14 @@ def tap(service):
 @pytest.fixture
 def set_music(service):
     return lambda enabled: asyncio.run(service.set_feature(MUSIC, enabled))
+
+
+@pytest.fixture
+def stop_pending(sockets):
+    """Whether the pages were last told that the speaker still has to be stopped."""
+    return lambda: [
+        m["stopPending"] for m in sockets.messages if m["type"] == "features"
+    ][-1]
 
 
 @pytest.fixture
@@ -125,6 +135,20 @@ def send(service):
 
 def test_tapping_the_playing_card_does_not_restart_it(tap, sonos):
     tap(CARD_A)
+    tap(CARD_A)
+    assert sonos.played == ["a"]
+
+
+def test_the_playing_card_can_be_tried_again_after_editing_it(tap, service, sonos):
+    tap(CARD_A)
+    service.card_mappings.cards[CARD_A] = CardMapping("sonos", "url:new", "Moana")
+    tap(CARD_A)
+    assert sonos.played == ["a", "new"]
+
+
+def test_renaming_the_playing_card_does_not_restart_it(tap, service, sonos):
+    tap(CARD_A)
+    service.card_mappings.cards[CARD_A] = CardMapping("sonos", "url:a", "Renamed")
     tap(CARD_A)
     assert sonos.played == ["a"]
 
@@ -200,7 +224,7 @@ def test_turning_music_off_stops_it_and_tells_every_page(
     tap(CARD_A)
     assert set_music(False) == []
     assert sonos.playback_state == "STOPPED"
-    assert [f["enabled"] for f in sockets.messages[-1]["features"]] == [False]
+    assert sockets.messages[-1]["features"][0]["enabled"] is False
 
 
 def test_turning_music_back_on_resumes_nothing(tap, set_music, sonos):
@@ -231,16 +255,41 @@ def test_turning_music_off_beats_a_tap_that_is_still_starting(
     assert sonos.playback_state == "STOPPED"
 
 
-def test_a_failed_stop_is_retried_until_it_works(tap, set_music, report, sonos):
+def test_a_failed_stop_is_retried_until_it_works(
+    tap, set_music, report, sonos, stop_pending
+):
     tap(CARD_A)
     sonos.stop_errors = [TimeoutError(), TimeoutError()]
-    assert "Couldn't stop the speaker" in set_music(False)[0]
+    set_music(False)
+    assert stop_pending()
     report(is_reachable=False)
     assert sonos.commands == ["stop"]
     for _ in range(4):
         report(is_reachable=True)
     assert sonos.commands == ["stop"] * 3
     assert sonos.playback_state == "STOPPED"
+    assert not stop_pending()
+
+
+def test_switching_another_feature_leaves_the_speaker_alone(
+    service, set_music, report, sonos
+):
+    set_music(False)
+    sonos.commands.clear()
+    sonos.stop_errors = [TimeoutError()]
+    asyncio.run(service.set_feature("lights", True))
+    report(is_reachable=True)
+    assert sonos.commands == []
+
+
+def test_switching_another_feature_keeps_a_pending_stop(
+    service, set_music, report, sonos
+):
+    sonos.stop_errors = [TimeoutError()]
+    set_music(False)
+    asyncio.run(service.set_feature("lights", True))
+    report(is_reachable=True)
+    assert sonos.commands == ["stop", "stop"]
 
 
 @pytest.mark.parametrize("forget", ["set_music", "forget_playback"])

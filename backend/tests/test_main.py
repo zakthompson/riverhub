@@ -138,7 +138,12 @@ def test_serves_a_separate_page_for_the_phone(tmp_path):
     app = FastAPI()
     main.serve_frontend(app, tmp_path)
     client = TestClient(app)
-    for path, content in [("/remote", "phone"), ("/", "hub"), ("/other", "hub")]:
+    for path, content in [
+        ("/remote", "phone"),
+        ("/remote.html", "phone"),
+        ("/", "hub"),
+        ("/other", "hub"),
+    ]:
         reply = client.get(path)
         assert reply.text == content
         # An old cached page would ask for files that the new build no longer has

@@ -254,6 +254,7 @@ def serve_frontend(app: FastAPI, static_dir: Path) -> None:
     )
 
     @app.get("/remote")
+    @app.get("/remote.html")
     async def serve_remote():
         return serve_page(static_dir / "remote.html")
 

@@ -1,15 +1,25 @@
+import { ErrorText } from '../components/ErrorText'
 import type { Feature } from '../types/websocket'
 import { Sheet } from './Sheet'
+import { StopWarning } from './StopWarning'
 
 interface SettingsProps {
   features: Feature[] | null
   isSwitching: boolean
   onSwitch: (change: { id: string; enabled: boolean }) => void
   onClose: () => void
-  problems: React.ReactNode
+  isStopPending: boolean
+  errors: (Error | null)[]
 }
 
-export function Settings({ features, isSwitching, onSwitch, onClose, problems }: SettingsProps) {
+export function Settings({
+  features,
+  isSwitching,
+  isStopPending,
+  errors,
+  onSwitch,
+  onClose,
+}: SettingsProps) {
   return (
     <Sheet title="Settings" onClose={onClose}>
       {!features && <p role="status">Connecting to the hub…</p>}
@@ -39,7 +49,8 @@ export function Settings({ features, isSwitching, onSwitch, onClose, problems }:
           </li>
         ))}
       </ul>
-      {problems}
+      {isStopPending && <StopWarning />}
+      <ErrorText errors={errors} />
     </Sheet>
   )
 }

@@ -44,6 +44,8 @@ export interface Feature {
 export interface FeaturesMessage {
   type: 'features'
   features: Feature[]
+  /** Music is off, but the speaker couldn't be stopped yet */
+  stopPending: boolean
 }
 
 export interface WriteCompleteMessage {

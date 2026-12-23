@@ -17,9 +17,10 @@ export const hasMusicLoaded = (speaker: SonosStateMessage) =>
 interface HubState {
   speaker: SonosStateMessage | null
   features: Feature[] | null
+  isStopPending: boolean
 }
 
-const UNKNOWN: HubState = { speaker: null, features: null }
+const UNKNOWN: HubState = { speaker: null, features: null, isStopPending: false }
 
 /** Latest state of the hub. Whatever we can't vouch for is null. */
 export function useHubState(): HubState {
@@ -45,7 +46,11 @@ export function useHubState(): HubState {
 
     const unsubscribeMessage = webSocketClient.onMessage((message) => {
       if (message.type === 'features') {
-        setHubState((current) => ({ ...current, features: message.features }))
+        setHubState((current) => ({
+          ...current,
+          features: message.features,
+          isStopPending: message.stopPending,
+        }))
       } else if (message.type === 'sonos_state') {
         setHubState((current) => ({ ...current, speaker: message }))
         restartStaleTimer()

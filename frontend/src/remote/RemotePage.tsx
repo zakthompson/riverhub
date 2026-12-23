@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { ErrorText } from '../components/ErrorText'
 import { Icon } from '../components/Icon'
 import { useHubMessages } from '../hooks/useHubMessages'
 import { useHubState } from '../hooks/useHubState'
@@ -9,18 +8,23 @@ import { AddCard } from './AddCard'
 import { CardList } from './CardList'
 import { EditCard } from './EditCard'
 import { NowPlaying } from './NowPlaying'
+import { StopWarning } from './StopWarning'
 import { Settings } from './Settings'
 import { useNotice } from './useNotice'
 
 type OpenSheet = { name: 'settings' } | { name: 'add' } | { name: 'edit'; card: Card }
 
 export function RemotePage() {
-  const { speaker, features } = useHubState()
+  const { speaker, features, isStopPending } = useHubState()
   const [sheet, setSheet] = useState<OpenSheet | null>(null)
   const [newCardId, setNewCardId] = useState<string | null>(null)
   const [notice, showNotice] = useNotice()
   // Lives here so that its outcome still shows up if Settings is closed meanwhile
-  const switchFeature = useMutation({ mutationFn: setFeature })
+  const switchFeature = useMutation({
+    mutationFn: setFeature,
+    onSuccess: ({ warnings }) => warnings.forEach((warning) => showNotice(warning, true)),
+    onError: (error) => showNotice(error.message, true),
+  })
 
   const isAdding = sheet?.name === 'add'
 
@@ -39,22 +43,16 @@ export function RemotePage() {
     setNewCardId(null)
   }
 
-  const problems = (
-    <ErrorText
-      errors={[
-        switchFeature.error,
-        ...(switchFeature.data?.warnings ?? []).map((warning) => new Error(warning)),
-      ]}
-    />
-  )
-
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col gap-6 p-4 pb-24">
       <header className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">RiverHub</h1>
         <button
           className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-800"
-          onClick={() => setSheet({ name: 'settings' })}
+          onClick={() => {
+            if (!switchFeature.isPending) switchFeature.reset()
+            setSheet({ name: 'settings' })
+          }}
           aria-label="Settings"
         >
           <Icon name="settings" className="h-6 w-6" />
@@ -62,7 +60,7 @@ export function RemotePage() {
       </header>
 
       <NowPlaying speaker={speaker} features={features} />
-      {problems}
+      {isStopPending && <StopWarning />}
 
       {newCardId && !isAdding && (
         <div role="alert" className="flex items-center gap-2 rounded-2xl bg-blue-900 p-3">
@@ -78,10 +76,7 @@ export function RemotePage() {
 
       <CardList
         features={features}
-        onAdd={() => {
-          setNewCardId(null)
-          setSheet({ name: 'add' })
-        }}
+        onAdd={() => setSheet({ name: 'add' })}
         onEdit={(card) => setSheet({ name: 'edit', card })}
         showNotice={showNotice}
       />
@@ -101,7 +96,11 @@ export function RemotePage() {
           isSwitching={switchFeature.isPending}
           onSwitch={switchFeature.mutate}
           onClose={closeSheet}
-          problems={problems}
+          isStopPending={isStopPending}
+          errors={[
+            switchFeature.error,
+            ...(switchFeature.data?.warnings ?? []).map((warning) => new Error(warning)),
+          ]}
         />
       )}
       {isAdding && <AddCard cardId={newCardId} onClose={finishAdding} />}

@@ -222,6 +222,15 @@ Do whatever tapping the card on the hub would do.
 
 `ok` is false if nothing happened, and `message` says why (for example, `Music is off`).
 
+### GET /api/features
+
+List the features that can be switched on and off, as `{"features": [...]}`.
+
+### PUT /api/features/:featureId
+
+Switch a feature with `{"enabled": false}`. Replies with every feature, plus any
+`warnings`, such as the choice not being saved.
+
 ## Future Integrations
 
 The system is designed to support any integration type:
