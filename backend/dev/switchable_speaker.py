@@ -78,10 +78,12 @@ class SwitchableSpeaker:
         create_real: Callable[[str], SonosService],
         protected: FrozenSet[str],
         selected: Optional[str] = None,
+        on_select: Callable[[Optional[str]], None] = lambda name: None,
     ):
         self._create_simulated = create_simulated
         self._create_real = create_real
         self._protected = protected
+        self._on_select = on_select
         self._callback: Optional[Callable[[SonosState], Awaitable[None]]] = None
         # Stopping a speaker cancels its queued commands. A tap cancelled that way
         # would end the card reader's poll loop, so switching waits for commands.
@@ -114,6 +116,7 @@ class SwitchableSpeaker:
             self._current.stop_polling()
             self.selected = name
             self._current = self._create(name)
+            self._on_select(name)
             if not self._callback:
                 return
             if not self.is_reachable():
