@@ -1,17 +1,12 @@
 import asyncio
 import logging
-from typing import Any, Optional, Callable, Tuple
-from dataclasses import dataclass
+import sys
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-
-@dataclass
-class RFIDEvent:
-    """RFID card read event"""
-    card_id: str
-    data: str
-    timestamp: float
+CardCallback = Callable[[str, str], Awaitable[None]]
 
 
 class RFIDService:
@@ -24,11 +19,11 @@ class RFIDService:
         self,
         mode: str = "mock",
         poll_interval: float = 0.5,
-        debounce_seconds: float = 2.0,
+        removal_seconds: float = 2.0,
     ):
         self.mode = mode
         self.poll_interval = poll_interval
-        self.debounce_seconds = debounce_seconds
+        self.removal_seconds = removal_seconds
         self.reader: Optional[Any] = None
         self._polling = False
         self._polling_task: Optional[asyncio.Task] = None
@@ -39,10 +34,6 @@ class RFIDService:
     def _init_reader(self) -> None:
         """Initialize RFID reader"""
         try:
-            # Import from lib/rfid
-            import sys
-            from pathlib import Path
-
             # Add lib/rfid to path if not already there
             rfid_path = Path(__file__).parent.parent / "lib" / "rfid"
             if str(rfid_path) not in sys.path:
@@ -52,8 +43,7 @@ class RFIDService:
 
             self.reader = RFIDReader(
                 mode=self.mode,
-                poll_interval=self.poll_interval,
-                debounce_seconds=self.debounce_seconds,
+                removal_seconds=self.removal_seconds,
             )
 
             logger.info(f"RFID reader initialized (mode: {self.mode})")
@@ -62,9 +52,7 @@ class RFIDService:
             logger.error(f"Failed to initialize RFID reader: {error}")
             raise
 
-    async def start_polling(
-        self, callback: Callable[[str, str], None]
-    ) -> None:
+    async def start_polling(self, callback: CardCallback) -> None:
         """Start polling for RFID cards"""
         if self._polling:
             return
@@ -81,7 +69,7 @@ class RFIDService:
             self._polling_task = None
         logger.info("Stopped RFID polling")
 
-    async def _poll_loop(self, callback: Callable[[str, str], None]) -> None:
+    async def _poll_loop(self, callback: CardCallback) -> None:
         """Background task that polls for RFID cards"""
         while self._polling:
             try:
@@ -97,8 +85,8 @@ class RFIDService:
 
             except asyncio.CancelledError:
                 break
-            except Exception as error:
-                logger.error(f"Error reading RFID card: {error}")
+            except Exception:
+                logger.exception("Error handling RFID card")
 
             # Small delay between polls
             await asyncio.sleep(self.poll_interval)

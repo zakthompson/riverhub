@@ -1,8 +1,12 @@
+import asyncio
 import logging
+from contextlib import suppress
 from typing import List, Dict, Any
 from fastapi import WebSocket
 
 logger = logging.getLogger(__name__)
+
+SEND_TIMEOUT_SECONDS = 2.0
 
 
 class WebSocketManager:
@@ -30,26 +34,20 @@ class WebSocketManager:
 
     async def broadcast(self, message: Dict[str, Any]) -> None:
         """Broadcast message to all connected clients"""
-        disconnected = []
-
-        for connection in self.active_connections:
-            try:
-                await connection.send_json(message)
-            except Exception as error:
-                logger.error(f"Error broadcasting to client: {error}")
-                disconnected.append(connection)
-
-        # Clean up disconnected clients
-        for connection in disconnected:
-            self.disconnect(connection)
+        # Clients can come and go while we wait on a send, so iterate over a copy
+        for connection in list(self.active_connections):
+            await self.send_personal(message, connection)
 
     async def send_personal(self, message: Dict[str, Any], websocket: WebSocket) -> None:
-        """Send message to a specific client"""
+        """Send message to a client, dropping it if it is gone or has stalled"""
         try:
-            await websocket.send_json(message)
+            await asyncio.wait_for(websocket.send_json(message), SEND_TIMEOUT_SECONDS)
         except Exception as error:
-            logger.error(f"Error sending personal message: {error}")
+            logger.warning(f"Dropping unresponsive client: {error!r}")
             self.disconnect(websocket)
+            # Left open, the client would sit there waiting for updates forever
+            with suppress(Exception):
+                await asyncio.wait_for(websocket.close(), SEND_TIMEOUT_SECONDS)
 
     def get_client_count(self) -> int:
         """Get number of connected clients"""

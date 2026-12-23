@@ -22,7 +22,7 @@ load_dotenv()
 
 # Configure logging
 logging.basicConfig(
-    level=logging.INFO,
+    level=os.getenv("LOG_LEVEL", "info").upper(),
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
@@ -32,8 +32,13 @@ PORT = int(os.getenv("PORT", "8765"))
 NODE_ENV = os.getenv("NODE_ENV", "development")
 RFID_MODE = os.getenv("RFID_MODE", "mock")
 RFID_POLL_INTERVAL = float(os.getenv("RFID_POLL_INTERVAL", "0.5"))
-RFID_DEBOUNCE_SECONDS = float(os.getenv("RFID_DEBOUNCE_SECONDS", "2.0"))
+RFID_REMOVAL_SECONDS = float(os.getenv("RFID_REMOVAL_SECONDS", "2.0"))
 SONOS_SPEAKER_NAME = os.getenv("SONOS_SPEAKER_NAME", "Bedroom")
+SONOS_POLL_INTERVAL = float(os.getenv("SONOS_POLL_INTERVAL", "1.5"))
+SONOS_RECONNECT_INTERVAL = float(os.getenv("SONOS_RECONNECT_INTERVAL", "5.0"))
+SONOS_REQUEST_TIMEOUT = float(os.getenv("SONOS_REQUEST_TIMEOUT", "5.0"))
+SONOS_FAILURE_THRESHOLD = int(os.getenv("SONOS_FAILURE_THRESHOLD", "2"))
+SONOS_WAKE_ON_LAN = os.getenv("SONOS_WAKE_ON_LAN", "true").lower() == "true"
 STATIC_FILES = os.getenv("STATIC_FILES", "../frontend/dist")
 CARD_MAPPINGS_FILE = os.getenv("CARD_MAPPINGS_FILE", "card-mappings.json")
 
@@ -61,23 +66,29 @@ async def lifespan(app: FastAPI):
 
     # 1. Card Mapping Service
     card_mapping_service = CardMappingService(CARD_MAPPINGS_FILE)
-    await card_mapping_service.load()
+    try:
+        await card_mapping_service.load()
+    except Exception:
+        # Keep the clock and controls alive; the watcher reloads once it's fixed
+        logger.error("Continuing without card mappings until the file is fixed")
     await card_mapping_service.start_watching()
 
     # 2. RFID Service
     rfid_service = RFIDService(
         mode=RFID_MODE,
         poll_interval=RFID_POLL_INTERVAL,
-        debounce_seconds=RFID_DEBOUNCE_SECONDS,
+        removal_seconds=RFID_REMOVAL_SECONDS,
     )
 
-    # 3. Sonos Service
-    sonos_service = SonosService(SONOS_SPEAKER_NAME)
-    try:
-        await sonos_service.initialize()
-    except Exception as error:
-        logger.error(f"⚠️  Failed to initialize Sonos service: {error}")
-        logger.info("Continuing without Sonos - will retry on first playback attempt")
+    # 3. Sonos Service (finds the speaker in the background once polling starts)
+    sonos_service = SonosService(
+        SONOS_SPEAKER_NAME,
+        poll_interval=SONOS_POLL_INTERVAL,
+        reconnect_interval=SONOS_RECONNECT_INTERVAL,
+        request_timeout=SONOS_REQUEST_TIMEOUT,
+        failure_threshold=SONOS_FAILURE_THRESHOLD,
+        wake_on_lan=SONOS_WAKE_ON_LAN,
+    )
 
     # 4. WebSocket Manager
     ws_manager = WebSocketManager()
@@ -138,7 +149,7 @@ async def health_check():
             "running": rfid_service.is_running() if rfid_service else False,
         },
         "sonos": {
-            "connected": sonos_service.is_connected() if sonos_service else False,
+            "connected": sonos_service.is_reachable() if sonos_service else False,
             "speaker": SONOS_SPEAKER_NAME,
         },
         "websocket": {

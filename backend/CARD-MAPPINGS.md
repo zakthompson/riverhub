@@ -141,7 +141,7 @@ curl -X POST http://localhost:8765/api/cards/123456789 \
 - For favorites: Use `title:` prefix with exact title from favorites list (case-insensitive)
 - For URLs: Use `url:` prefix with full URL (Apple Music, Spotify, etc.)
 
-Save the file and restart the backend (it loads mappings on startup).
+Save the file. The backend picks up changes within a second.
 
 ### 4. Use the Card
 
