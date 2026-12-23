@@ -7,7 +7,7 @@ echo "🏗️  Building RiverHub frontend..."
 cd "$(dirname "$0")/frontend"
 
 # Install dependencies if needed
-if [ ! -d "node_modules" ]; then
+if [ package-lock.json -nt node_modules/.package-lock.json ]; then
     echo "📦 Installing frontend dependencies..."
     npm install
 fi

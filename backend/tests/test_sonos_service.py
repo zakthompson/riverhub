@@ -18,7 +18,7 @@ MAC = "38-42-0B-00-00-01"
 class FakeSpeaker:
     def __init__(self, ip_address, name=NAME):
         self.ip_address = ip_address
-        self.name = name
+        self.name = self.player_name = name
         self.online = True
         self.is_coordinator = True
         self.volume = 20
@@ -162,6 +162,66 @@ def test_playing_leaves_a_group_first(service, network):
         "add_uri_to_queue",
         "play_from_queue",
     ]
+
+
+def test_stopping_leaves_a_group_first(service, network):
+    """A speaker that follows another one refuses to stop"""
+    speaker = FakeSpeaker("10.0.0.2")
+    speaker.is_coordinator = False
+    network.speakers.append(speaker)
+    poll(service)
+    asyncio.run(service.stop())
+    assert speaker.calls == ["unjoin", "stop", "clear_queue"]
+
+
+def test_lists_the_speakers_to_choose_from(service, network):
+    network.speakers += [FakeSpeaker("10.0.0.2"), FakeSpeaker("10.0.0.1", "Den")]
+    assert asyncio.run(service.selectable_speakers()) == ["Den", NAME]
+
+
+def test_switching_speaker_moves_commands_and_reports_it(network):
+    old, new = FakeSpeaker("10.0.0.2"), FakeSpeaker("10.0.0.1", "Office")
+    network.speakers += [old, new]
+    states, chosen = [], []
+    service = SonosService(NAME, poll_interval=60, on_select=chosen.append)
+
+    async def report(state):
+        states.append(state.speaker_name)
+
+    async def scenario():
+        await service.start_polling(report)
+        while not states:
+            await asyncio.sleep(0.01)
+        await service.select("Office")
+        await service.pause()
+        service.stop_polling()
+
+    asyncio.run(scenario())
+    assert old.calls == [] and new.calls == ["pause"]
+    # Without waiting for the next poll, which can be seconds away
+    assert states == [NAME, "Office"]
+    assert chosen == ["Office"]
+
+
+def test_stays_on_the_current_speaker_if_the_new_one_is_not_found(network):
+    speaker = FakeSpeaker("10.0.0.2")
+    network.speakers.append(speaker)
+    chosen = []
+    service = SonosService(NAME, on_select=chosen.append)
+    poll(service)
+    with pytest.raises(SpeakerUnreachableError):
+        asyncio.run(service.select("Office"))
+    asyncio.run(service.pause())
+    assert service.speaker_name == NAME and speaker.calls == ["pause"]
+    assert chosen == []
+
+
+def test_can_switch_during_an_outage(service, network):
+    poll(service)
+    assert not service.is_reachable()
+    network.speakers.append(FakeSpeaker("10.0.0.1", "Office"))
+    asyncio.run(service.select("Office"))
+    assert service.is_reachable() and service.speaker_name == "Office"
 
 
 def test_magic_packet():

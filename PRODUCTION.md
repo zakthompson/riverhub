@@ -45,7 +45,7 @@ Edit `backend/.env` to configure:
 
 ```bash
 # Sonos Configuration (REQUIRED)
-SONOS_SPEAKER_NAME=Bedroom    # Change to your speaker's name
+SONOS_SPEAKER_NAME=Bedroom    # Your speaker's name, until one is chosen on the phone page
 
 # RFID Configuration
 RFID_MODE=real                 # Use real RFID hardware
@@ -62,6 +62,15 @@ After changing configuration:
 ```bash
 sudo systemctl restart riverhub
 ```
+
+## Phone Page
+
+Cards, playback and settings can be managed from a phone on the same network at
+`http://riverhub.local:8765/remote` (or `http://<pi-ip>:8765/remote`).
+
+Feature switches and the chosen speaker are saved in `backend/settings.json`. That
+speaker is used instead of `SONOS_SPEAKER_NAME`. Deleting the file and restarting the
+backend restores the defaults.
 
 ## Managing Services
 

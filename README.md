@@ -71,6 +71,44 @@ Each run starts on None. Hot reloads keep the chosen speaker, and with None they
 also keep the simulated track and volume. Neither the page nor its API
 (`backend/dev_server.py`) runs on the hub.
 
+### Phone Page
+
+Open http://riverhub.local:8765/remote on a phone connected to the home network to:
+
+- **Control playback:** play, pause, stop, skip and volume.
+- **Manage cards:** edit, delete, or add one. To add a card, tap it on the hub when
+  asked, because only the hub's reader can see its ID.
+- **Tap a card remotely.** It does exactly what a real tap does.
+- **Switch features on and off** in Settings (see [Feature Switches](#feature-switches)).
+- **Change the speaker** in Settings. The hub stops the music on the old speaker, and
+  keeps using the new one after a restart. The page's header shows which one is in use.
+
+There is no login: anyone on the network can open it. Other websites can't send it
+commands.
+
+In development it is at http://localhost:5173/remote.html. To try it on a phone, use
+the "Network" address that Vite prints, followed by `/remote.html`. There it also offers
+the simulated speaker, but not the `PROTECTED_SPEAKERS`, and forgets the choice when
+`./dev.sh` stops.
+
+### Feature Switches
+
+A feature that is off does nothing: its cards are ignored, whether tapped on the hub
+or from a phone, and its controls are hidden. Turning Music off also stops whatever
+is playing. Choices are saved on the hub in `backend/settings.json`.
+
+To add a feature:
+
+1. Add it to `FEATURES` in `backend/services/feature_service.py`, with the card types
+   it owns. It starts off unless `enabled_by_default` is set, so deploying it changes
+   nothing for River.
+2. Handle its card types in `IntegrationService.execute_card_action()`. Taps are
+   already blocked while it is off.
+3. Hide its UI with `isFeatureOn(features, 'your-id')`, using `features` from
+   `useHubState()`.
+
+It then appears in Settings by itself.
+
 ### Remote Development (Optional)
 
 For testing with real RFID hardware while coding on your dev machine:
@@ -154,7 +192,7 @@ This allows manual testing with real RFID cards without constant committing/pull
 - **React** + **TypeScript**
 - **Vite** - Build tool
 - **Tailwind CSS** - Styling
-- **TanStack Query** - Server state on the dev page
+- **TanStack Query** - Server state on the phone and dev pages
 
 ### Development
 - **ESLint** + **Prettier** - Code quality
@@ -172,7 +210,7 @@ This allows manual testing with real RFID cards without constant committing/pull
 - WebSocket bidirectional communication
 - Card read broadcasts to frontend
 - Card writing via WebSocket (`write_request`; no UI yet)
-- HTTP API for cards and favorites
+- HTTP API for cards, favorites, feature switches and the speaker
 - Sonos status display in UI
 - Auto-reconnection with backoff
 - Universal development script (Pi + dev machine)
@@ -181,9 +219,8 @@ This allows manual testing with real RFID cards without constant committing/pull
 
 - Touch media controls and playful clock
 - Speaker outage detection with automatic reconnection
-
-### Planned 🚧
-- Card management UI
+- Phone page for cards, playback and settings
+- Feature switches
 
 ## Development Workflow
 
@@ -242,7 +279,7 @@ RFID_POLL_INTERVAL=0.5            # Card polling interval (seconds)
 RFID_REMOVAL_SECONDS=2.0          # Unseen this long = card was lifted
 
 # Sonos Configuration
-SONOS_SPEAKER_NAME=Bedroom        # Configure your Sonos speaker name
+SONOS_SPEAKER_NAME=Bedroom        # Used until one is chosen on the phone page
 SONOS_POLL_INTERVAL=1.5           # Seconds between state polls
 SONOS_REQUEST_TIMEOUT=5.0         # Seconds before a speaker request fails
 SONOS_FAILURE_THRESHOLD=2         # Failed polls before "unreachable"
@@ -252,6 +289,9 @@ SONOS_WAKE_ON_LAN=true            # Try to wake an unreachable speaker
 # Card Mappings
 CARD_MAPPINGS_FILE=card-mappings.json
 
+# Feature switches and speaker, as chosen on the phone page
+SETTINGS_FILE=settings.json
+
 # Dev server only, ignored on the hub
 HUB_URL=http://riverhub.local:8765   # Where "Pull from hub" reads cards
 PROTECTED_SPEAKERS=Nursery Speaker   # Comma-separated, need confirmation
@@ -260,12 +300,8 @@ PROTECTED_SPEAKERS=Nursery Speaker   # Comma-separated, need confirmation
 LOG_LEVEL=info                    # Logging level
 ```
 
-### Frontend `.env`
-
-```bash
-VITE_WS_URL=ws://localhost:8765/ws  # Backend WebSocket URL
-VITE_API_URL=http://localhost:8765  # Backend address used by the dev page
-```
+The frontend needs no configuration: every page talks to the address it was loaded
+from. In development, Vite passes those requests on to the backend.
 
 ## Project Structure
 
@@ -277,6 +313,8 @@ riverhub/
 │   ├── dev/                      # Simulated speaker, speaker switching, dev API
 │   ├── services/                 # Service modules
 │   │   ├── card_mapping_service.py   # Card configuration
+│   │   ├── feature_service.py        # Feature switches
+│   │   ├── settings_service.py       # Choices saved from the phone page
 │   │   ├── sonos_service.py          # Sonos control (SoCo)
 │   │   ├── rfid_service.py           # RFID reader integration
 │   │   ├── websocket_service.py      # WebSocket manager
@@ -292,10 +330,13 @@ riverhub/
 │
 ├── frontend/                     # React frontend
 │   ├── dev.html                  # Dev page (not part of the production build)
+│   ├── remote.html               # Phone page, served at /remote
 │   ├── src/
 │   │   ├── dev/                  # Dev page components
-│   │   ├── hooks/                # useSonosState, useOptimisticValue
-│   │   ├── services/             # WebSocket client
+│   │   ├── remote/               # Phone page components
+│   │   ├── components/           # Hub screen and shared components
+│   │   ├── hooks/                # useHubState, usePlaybackControls, ...
+│   │   ├── services/             # WebSocket client and HTTP API
 │   │   ├── types/                # TypeScript types
 │   │   └── App.tsx
 │   └── package.json
@@ -330,7 +371,7 @@ Wiring to Raspberry Pi:
 ### Sonos Speaker
 
 - Must be on the same local network as the Pi
-- Configure speaker name in `backend/.env` (`SONOS_SPEAKER_NAME`)
+- Choose it on the [phone page](#phone-page), or set `SONOS_SPEAKER_NAME` in `backend/.env`
 - No OAuth required (uses local network discovery)
 
 ### Tested Hardware
@@ -357,7 +398,8 @@ Common issues:
 
 ### Sonos not connecting
 
-1. Check speaker name in `backend/.env` matches your Sonos speaker
+1. Check the speaker in the [phone page](#phone-page)'s Settings. One chosen there is
+   used instead of `SONOS_SPEAKER_NAME` in `backend/.env`
 2. Ensure Pi and Sonos are on the same network
 3. Check backend logs for discovery errors
 4. Visit http://localhost:8765/health to see Sonos connection status

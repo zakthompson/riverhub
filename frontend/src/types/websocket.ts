@@ -32,6 +32,22 @@ export interface SonosStateMessage {
   speakerName: string
 }
 
+export interface Feature {
+  id: string
+  name: string
+  description: string
+  enabled: boolean
+  /** The types of card that do nothing while this is off */
+  cardTypes: string[]
+}
+
+export interface FeaturesMessage {
+  type: 'features'
+  features: Feature[]
+  /** Music is off, but the speaker couldn't be stopped yet */
+  stopPending: boolean
+}
+
 export interface WriteCompleteMessage {
   type: 'write_complete'
   success: boolean
@@ -48,6 +64,7 @@ export interface ErrorMessage {
 export type WebSocketMessage =
   | CardReadMessage
   | SonosStateMessage
+  | FeaturesMessage
   | WriteCompleteMessage
   | ErrorMessage
 

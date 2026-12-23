@@ -3,7 +3,6 @@ import type { WebSocketMessage, OutgoingMessage } from '../types/websocket'
 type MessageHandler = (message: WebSocketMessage) => void
 type DisconnectHandler = () => void
 
-const DEFAULT_URL = 'ws://localhost:8765/ws'
 const MIN_RECONNECT_DELAY_MS = 1000
 const MAX_RECONNECT_DELAY_MS = 10000
 
@@ -57,8 +56,10 @@ export class WebSocketClient {
     }
   }
 
+  /** Connect afresh right away, however long the retries had been spaced out. */
   reconnect(): void {
     this.disconnect()
+    this.reconnectDelay = MIN_RECONNECT_DELAY_MS
     this.connect()
   }
 
@@ -81,4 +82,6 @@ export class WebSocketClient {
   }
 }
 
-export const webSocketClient = new WebSocketClient(import.meta.env.VITE_WS_URL || DEFAULT_URL)
+const socketProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+
+export const webSocketClient = new WebSocketClient(`${socketProtocol}//${location.host}/ws`)

@@ -51,7 +51,7 @@ def create_dev_router(hub_url: str) -> APIRouter:
         except ConfirmationRequiredError as error:
             raise HTTPException(409, str(error))
         # Otherwise tapping the last card again could be ignored as already playing
-        services.integration.current_card_id = None
+        services.integration.forget_playback()
         return describe_speaker(services)
 
     @router.post("/cards/{card_id}/tap")

@@ -10,7 +10,7 @@ from typing import Any, FrozenSet
 
 from fastapi import FastAPI
 
-# The frontend dev server needs the CORS headers main only sends in development
+# In production main serves the built frontend, whose catch-all would hide /dev
 os.environ["NODE_ENV"] = "development"
 
 from dev.routes import create_dev_router  # noqa: E402
@@ -24,11 +24,13 @@ from main import (  # noqa: E402
     CARD_MAPPINGS_FILE,
     RFID_POLL_INTERVAL,
     RFID_REMOVAL_SECONDS,
+    SETTINGS_FILE,
     SONOS_OPTIONS,
     create_app,
 )
 from services.card_mapping_service import CardMappingService  # noqa: E402
 from services.rfid_service import RFIDService  # noqa: E402
+from services.settings_service import SettingsService  # noqa: E402
 
 
 def parse_names(value: str) -> FrozenSet[str]:
@@ -54,7 +56,10 @@ def create_real_speaker(name: str) -> GuardedSonosService:
     return GuardedSonosService(name, PROTECTED_SPEAKERS, **SONOS_OPTIONS)
 
 
-def create_speaker(card_mappings: CardMappingService) -> SwitchableSpeaker:
+def create_speaker(
+    card_mappings: CardMappingService, settings: SettingsService
+) -> SwitchableSpeaker:
+    """Starts simulated every run, so the choice goes in the session, not settings"""
     session = load_session(SESSION_FILE)
 
     def remember(**changes: Any) -> None:
@@ -77,7 +82,9 @@ def create_speaker(card_mappings: CardMappingService) -> SwitchableSpeaker:
 
 
 def create_dev_app() -> FastAPI:
-    app = create_app(create_mock_rfid, create_speaker, CARD_MAPPINGS_FILE)
+    app = create_app(
+        create_mock_rfid, create_speaker, CARD_MAPPINGS_FILE, SETTINGS_FILE
+    )
     app.include_router(create_dev_router(HUB_URL))
     return app
 

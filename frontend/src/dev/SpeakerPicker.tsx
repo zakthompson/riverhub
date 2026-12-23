@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getSpeaker, getSpeakerOptions, POLL_INTERVAL_MS, selectSpeaker } from './api'
-import { ErrorText } from './ErrorText'
+import { ErrorText } from '../components/ErrorText'
 
 const NONE = ''
 
@@ -57,7 +57,7 @@ export function SpeakerPicker() {
       <div className="flex gap-2">
         <select
           id="speaker"
-          className="dev-field"
+          className="field"
           value={toConfirm ?? shown ?? NONE}
           disabled={!speaker.data || select.isPending}
           onChange={(event) => choose(event.target.value)}
@@ -67,11 +67,7 @@ export function SpeakerPicker() {
             <option key={name}>{name}</option>
           ))}
         </select>
-        <button
-          className="dev-button"
-          onClick={() => options.refetch()}
-          disabled={options.isFetching}
-        >
+        <button className="button" onClick={() => options.refetch()} disabled={options.isFetching}>
           {options.isFetching ? 'Searching…' : 'Refresh'}
         </button>
       </div>
@@ -80,10 +76,10 @@ export function SpeakerPicker() {
         <div role="alert" className="rounded-md bg-amber-900/60 p-3 text-sm">
           <p>{toConfirm} will play out loud in that room.</p>
           <div className="mt-3 flex gap-2">
-            <button className="dev-button dev-button-primary" onClick={confirm}>
+            <button className="button button-primary" onClick={confirm}>
               Switch
             </button>
-            <button className="dev-button" onClick={() => setToConfirm(null)}>
+            <button className="button" onClick={() => setToConfirm(null)}>
               Cancel
             </button>
           </div>

@@ -37,6 +37,7 @@ def start(tmp_path, session_file, monkeypatch):
         mappings = {"1": CardMapping(**MOANA)}
 
     monkeypatch.setattr(dev_server, "CARD_MAPPINGS_FILE", str(cards))
+    monkeypatch.setattr(dev_server, "SETTINGS_FILE", str(tmp_path / "settings.json"))
     monkeypatch.setattr(dev_server, "SESSION_FILE", session_file)
     monkeypatch.setattr(dev_server, "RFID_POLL_INTERVAL", 0.01)
     monkeypatch.setattr(dev_server, "RFID_REMOVAL_SECONDS", 0.05)
@@ -158,6 +159,37 @@ def test_protected_speakers_are_flagged(client, monkeypatch):
     }
 
 
+def choose_on_phone(client, name):
+    return client.put("/api/speaker", json={"name": name})
+
+
+@pytest.fixture
+def nearby(monkeypatch):
+    monkeypatch.setattr(
+        switchable_speaker, "discover_speaker_names", lambda: [NURSERY, OFFICE]
+    )
+
+
+def test_the_phone_page_is_not_offered_protected_speakers(client, nearby):
+    speakers = client.get("/api/speakers").json()["speakers"]
+    assert speakers == [SimulatedSpeaker.speaker_name, OFFICE]
+    assert choose_on_phone(client, NURSERY).status_code == 404
+    assert client.get("/dev/speaker").json()["name"] is None
+
+
+def test_the_phone_page_can_switch_to_a_real_speaker_and_back(client, nearby):
+    assert choose_on_phone(client, OFFICE).status_code == 200
+    assert client.get("/dev/speaker").json()["name"] == OFFICE
+    assert choose_on_phone(client, SimulatedSpeaker.speaker_name).status_code == 200
+    assert client.get("/dev/speaker").json()["name"] is None
+
+
+def test_a_speaker_chosen_in_development_is_not_saved(client, nearby, tmp_path):
+    """The real app, run from the same folder, would start playing on it"""
+    choose_on_phone(client, OFFICE)
+    assert not (tmp_path / "settings.json").exists()
+
+
 def test_failed_discovery_is_reported(client, monkeypatch):
     def fail():
         raise ConnectionError("network is down")
@@ -189,3 +221,12 @@ def test_failed_pull_changes_nothing(client, monkeypatch):
 def test_blank_protected_speakers_setting_protects_none():
     assert dev_server.parse_names("") == frozenset()
     assert dev_server.parse_names(" Nursery Speaker, Den ") == {NURSERY, "Den"}
+
+
+def test_tapping_does_nothing_while_music_is_off(client):
+    client.put("/api/features/music", json={"enabled": False})
+    with client.websocket_connect("/ws") as websocket:
+        tap(client)
+        assert wait_for(websocket, type="card_read")["reason"] == "Music is off"
+        state = wait_for(websocket, type="sonos_state")
+    assert state["currentTrack"] is None

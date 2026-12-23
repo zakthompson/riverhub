@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlsplit
 
 from fastapi import (
     APIRouter,
@@ -12,8 +13,9 @@ from fastapi import (
     HTTPException,
     WebSocket,
     WebSocketDisconnect,
+    WebSocketException,
+    status,
 )
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.requests import HTTPConnection
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -21,8 +23,10 @@ from pydantic import BaseModel
 from dotenv import load_dotenv
 
 from services.rfid_service import RFIDService
-from services.sonos_service import SonosService
+from services.sonos_service import SonosService, SpeakerUnreachableError
 from services.card_mapping_service import CardMappingService
+from services.feature_service import FeatureService
+from services.settings_service import SettingsService
 from services.websocket_service import WebSocketManager
 from services.integration_service import IntegrationService
 
@@ -52,6 +56,8 @@ SONOS_OPTIONS: Dict[str, Any] = {
 }
 STATIC_FILES = os.getenv("STATIC_FILES", "../frontend/dist")
 CARD_MAPPINGS_FILE = os.getenv("CARD_MAPPINGS_FILE", "card-mappings.json")
+SETTINGS_FILE = os.getenv("SETTINGS_FILE", "settings.json")
+SPEAKER_SETTING = "speaker"
 
 
 @dataclass
@@ -59,6 +65,7 @@ class Services:
     rfid: RFIDService
     sonos: SonosService
     card_mappings: CardMappingService
+    features: FeatureService
     ws_manager: WebSocketManager
     integration: IntegrationService
 
@@ -68,7 +75,20 @@ def get_services(connection: HTTPConnection) -> Services:
     return connection.app.state.services
 
 
-router = APIRouter()
+def require_same_origin(connection: HTTPConnection) -> None:
+    """
+    Keep other websites, open in any browser at home, from controlling the hub.
+    Browsers always say which site is asking. Tools like curl don't, and are fine.
+    """
+    origin = connection.headers.get("origin")
+    if origin is None or urlsplit(origin).netloc == connection.headers.get("host"):
+        return
+    if connection.scope["type"] == "websocket":
+        raise WebSocketException(status.WS_1008_POLICY_VIOLATION)
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed from another website")
+
+
+router = APIRouter(dependencies=[Depends(require_same_origin)])
 
 
 # Pydantic models for API
@@ -76,6 +96,14 @@ class CardMappingCreate(BaseModel):
     type: str
     data: str
     name: Optional[str] = None
+
+
+class FeatureUpdate(BaseModel):
+    enabled: bool
+
+
+class SpeakerUpdate(BaseModel):
+    name: str
 
 
 # HTTP API Endpoints
@@ -153,6 +181,58 @@ async def delete_card(card_id: str, services: Services = Depends(get_services)):
         raise HTTPException(status_code=500, detail=str(error))
 
 
+@router.post("/api/cards/{card_id}/tap")
+async def tap_card(card_id: str, services: Services = Depends(get_services)):
+    """Do whatever tapping this card on the hub would do"""
+    result = await services.integration.handle_card_read(card_id)
+    return {"ok": result.ok, "message": result.message}
+
+
+@router.get("/api/features")
+async def get_features(services: Services = Depends(get_services)):
+    """List the features that can be switched on and off"""
+    return {"features": services.features.describe()}
+
+
+@router.put("/api/features/{feature_id}")
+async def update_feature(
+    feature_id: str,
+    update: FeatureUpdate,
+    services: Services = Depends(get_services),
+):
+    """Switch a feature on or off"""
+    try:
+        warnings = await services.integration.set_feature(feature_id, update.enabled)
+    except KeyError:
+        raise HTTPException(404, f"Feature {feature_id} not found")
+    return {"features": services.features.describe(), "warnings": warnings}
+
+
+@router.get("/api/speakers")
+async def get_speakers(services: Services = Depends(get_services)):
+    """Search the network for speakers to choose from"""
+    try:
+        return {"speakers": await services.sonos.selectable_speakers()}
+    except Exception as error:
+        logger.error(f"Error looking for speakers: {error}")
+        raise HTTPException(502, f"Couldn't look for speakers: {error}")
+
+
+@router.put("/api/speaker")
+async def update_speaker(
+    update: SpeakerUpdate, services: Services = Depends(get_services)
+):
+    """Switch to another speaker, also after a restart"""
+    try:
+        warnings = await services.integration.select_speaker(update.name)
+    except SpeakerUnreachableError as error:
+        raise HTTPException(404, str(error))
+    except Exception as error:
+        logger.error(f"Error switching speaker: {error}")
+        raise HTTPException(502, f"Couldn't switch speaker: {error}")
+    return {"name": services.sonos.speaker_name, "warnings": warnings}
+
+
 @router.get("/api/favorites")
 async def get_favorites(services: Services = Depends(get_services)):
     """Get Sonos favorites"""
@@ -174,6 +254,7 @@ async def websocket_endpoint(
     """WebSocket endpoint for real-time communication"""
     await services.ws_manager.connect(websocket)
     try:
+        await services.integration.send_current_state(websocket)
         while True:
             # Receive message from client
             data = await websocket.receive_json()
@@ -186,6 +267,13 @@ async def websocket_endpoint(
         services.ws_manager.disconnect(websocket)
 
 
+def serve_page(page: Path) -> FileResponse:
+    if not page.exists():
+        raise HTTPException(status_code=404, detail="Not found")
+    # A page kept from before an update would ask for files that no longer exist
+    return FileResponse(page, headers={"Cache-Control": "no-cache"})
+
+
 def serve_frontend(app: FastAPI, static_dir: Path) -> None:
     """Serve the built frontend. Its catch-all route must be registered last."""
     logger.info(f"Serving static files from: {static_dir}")
@@ -196,13 +284,15 @@ def serve_frontend(app: FastAPI, static_dir: Path) -> None:
         name="assets",
     )
 
+    @app.get("/remote")
+    @app.get("/remote.html")
+    async def serve_remote():
+        return serve_page(static_dir / "remote.html")
+
     # SPA fallback - serve index.html for all other routes
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
-        index_file = static_dir / "index.html"
-        if index_file.exists():
-            return FileResponse(index_file)
-        raise HTTPException(status_code=404, detail="Not found")
+        return serve_page(static_dir / "index.html")
 
 
 def create_rfid_service() -> RFIDService:
@@ -213,15 +303,28 @@ def create_rfid_service() -> RFIDService:
     )
 
 
-def create_sonos_service(card_mappings: CardMappingService) -> SonosService:
-    """The configured speaker, found in the background once polling starts"""
-    return SonosService(SONOS_SPEAKER_NAME, **SONOS_OPTIONS)
+def create_sonos_service(
+    card_mappings: CardMappingService, settings: SettingsService
+) -> SonosService:
+    """
+    The speaker chosen on the phone page, or else the configured one. It is found in
+    the background once polling starts.
+    """
+    chosen = settings.get(SPEAKER_SETTING)
+    return SonosService(
+        chosen if chosen and isinstance(chosen, str) else SONOS_SPEAKER_NAME,
+        on_select=lambda name: settings.save(SPEAKER_SETTING, name),
+        **SONOS_OPTIONS,
+    )
 
 
 def create_app(
     create_rfid: Callable[[], RFIDService] = create_rfid_service,
-    create_sonos: Callable[[CardMappingService], SonosService] = create_sonos_service,
+    create_sonos: Callable[
+        [CardMappingService, SettingsService], SonosService
+    ] = create_sonos_service,
     card_mappings_file: str = CARD_MAPPINGS_FILE,
+    settings_file: str = SETTINGS_FILE,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -237,12 +340,17 @@ def create_app(
             logger.error("Continuing without card mappings until the file is fixed")
         await card_mappings.start_watching()
 
+        settings = SettingsService(settings_file)
+        features = FeatureService(settings)
+
         rfid = create_rfid()
-        sonos = create_sonos(card_mappings)
+        sonos = create_sonos(card_mappings, settings)
         ws_manager = WebSocketManager()
-        integration = IntegrationService(rfid, sonos, card_mappings, ws_manager)
+        integration = IntegrationService(
+            rfid, sonos, card_mappings, features, ws_manager
+        )
         app.state.services = Services(
-            rfid, sonos, card_mappings, ws_manager, integration
+            rfid, sonos, card_mappings, features, ws_manager, integration
         )
         await integration.setup()
 
@@ -259,15 +367,6 @@ def create_app(
         logger.info("✅ Shutdown complete")
 
     app = FastAPI(title="RiverHub Backend", lifespan=lifespan)
-
-    if NODE_ENV == "development":
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=["http://localhost:5173", "http://localhost:5174"],
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
 
     app.include_router(router)
 
