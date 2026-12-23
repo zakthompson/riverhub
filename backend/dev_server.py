@@ -24,6 +24,7 @@ from main import (  # noqa: E402
     CARD_MAPPINGS_FILE,
     RFID_POLL_INTERVAL,
     RFID_REMOVAL_SECONDS,
+    SETTINGS_FILE,
     SONOS_OPTIONS,
     create_app,
 )
@@ -77,7 +78,9 @@ def create_speaker(card_mappings: CardMappingService) -> SwitchableSpeaker:
 
 
 def create_dev_app() -> FastAPI:
-    app = create_app(create_mock_rfid, create_speaker, CARD_MAPPINGS_FILE)
+    app = create_app(
+        create_mock_rfid, create_speaker, CARD_MAPPINGS_FILE, SETTINGS_FILE
+    )
     app.include_router(create_dev_router(HUB_URL))
     return app
 

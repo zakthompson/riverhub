@@ -356,6 +356,7 @@ class SonosService:
         )
 
     def _stop(self) -> None:
+        self._leave_group()
         self._speaker.stop()
         self._speaker.clear_queue()
 
@@ -402,8 +403,11 @@ class SonosService:
             self._speaker.play_uri(url)
 
     def _prepare_queue(self) -> None:
+        self._leave_group()
+        self._speaker.clear_queue()
+
+    def _leave_group(self) -> None:
         # A grouped speaker rejects playback commands unless it leads the group
         if not self._speaker.is_coordinator:
             logger.info(f"Removing {self.speaker_name} from its group")
             self._speaker.unjoin()
-        self._speaker.clear_queue()

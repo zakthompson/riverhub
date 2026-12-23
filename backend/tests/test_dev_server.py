@@ -37,6 +37,7 @@ def start(tmp_path, session_file, monkeypatch):
         mappings = {"1": CardMapping(**MOANA)}
 
     monkeypatch.setattr(dev_server, "CARD_MAPPINGS_FILE", str(cards))
+    monkeypatch.setattr(dev_server, "SETTINGS_FILE", str(tmp_path / "settings.json"))
     monkeypatch.setattr(dev_server, "SESSION_FILE", session_file)
     monkeypatch.setattr(dev_server, "RFID_POLL_INTERVAL", 0.01)
     monkeypatch.setattr(dev_server, "RFID_REMOVAL_SECONDS", 0.05)

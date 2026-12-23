@@ -29,6 +29,7 @@ def client(tmp_path):
         create_rfid=lambda: RFIDService(mode="mock", poll_interval=60),
         create_sonos=lambda card_mappings: FakeSpeaker(),
         card_mappings_file=str(tmp_path / "cards.json"),
+        settings_file=str(tmp_path / "settings.json"),
     )
     with TestClient(app) as client:
         yield client

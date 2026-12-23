@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 from services.rfid_service import RFIDService
 from services.sonos_service import SonosService
 from services.card_mapping_service import CardMappingService
+from services.feature_service import FeatureService
 from services.websocket_service import WebSocketManager
 from services.integration_service import IntegrationService
 
@@ -52,6 +53,7 @@ SONOS_OPTIONS: Dict[str, Any] = {
 }
 STATIC_FILES = os.getenv("STATIC_FILES", "../frontend/dist")
 CARD_MAPPINGS_FILE = os.getenv("CARD_MAPPINGS_FILE", "card-mappings.json")
+SETTINGS_FILE = os.getenv("SETTINGS_FILE", "settings.json")
 
 
 @dataclass
@@ -59,6 +61,7 @@ class Services:
     rfid: RFIDService
     sonos: SonosService
     card_mappings: CardMappingService
+    features: FeatureService
     ws_manager: WebSocketManager
     integration: IntegrationService
 
@@ -222,6 +225,7 @@ def create_app(
     create_rfid: Callable[[], RFIDService] = create_rfid_service,
     create_sonos: Callable[[CardMappingService], SonosService] = create_sonos_service,
     card_mappings_file: str = CARD_MAPPINGS_FILE,
+    settings_file: str = SETTINGS_FILE,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -237,12 +241,17 @@ def create_app(
             logger.error("Continuing without card mappings until the file is fixed")
         await card_mappings.start_watching()
 
+        features = FeatureService(settings_file)
+        features.load()
+
         rfid = create_rfid()
         sonos = create_sonos(card_mappings)
         ws_manager = WebSocketManager()
-        integration = IntegrationService(rfid, sonos, card_mappings, ws_manager)
+        integration = IntegrationService(
+            rfid, sonos, card_mappings, features, ws_manager
+        )
         app.state.services = Services(
-            rfid, sonos, card_mappings, ws_manager, integration
+            rfid, sonos, card_mappings, features, ws_manager, integration
         )
         await integration.setup()
 

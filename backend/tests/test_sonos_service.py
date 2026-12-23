@@ -164,6 +164,16 @@ def test_playing_leaves_a_group_first(service, network):
     ]
 
 
+def test_stopping_leaves_a_group_first(service, network):
+    """A speaker that follows another one refuses to stop"""
+    speaker = FakeSpeaker("10.0.0.2")
+    speaker.is_coordinator = False
+    network.speakers.append(speaker)
+    poll(service)
+    asyncio.run(service.stop())
+    assert speaker.calls == ["unjoin", "stop", "clear_queue"]
+
+
 def test_magic_packet():
     packet = build_magic_packet(MAC)
     assert len(packet) == 102

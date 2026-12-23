@@ -6,7 +6,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-CardCallback = Callable[[str, str], Awaitable[None]]
+CardCallback = Callable[[str, str], Awaitable[Any]]
 
 
 class RFIDService:
