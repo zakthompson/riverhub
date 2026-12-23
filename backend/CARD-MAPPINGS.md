@@ -52,6 +52,9 @@ Apple Music share links are automatically detected and handled using SoCo's Shar
 
 ## Usage
 
+The easiest way to manage cards is the phone page, at
+http://riverhub.local:8765/remote. The steps below do the same by hand.
+
 ### 1. Get Sonos Favorites
 
 ```bash
@@ -205,6 +208,20 @@ Delete a card mapping.
 }
 ```
 
+### POST /api/cards/:cardId/tap
+
+Do whatever tapping the card on the hub would do.
+
+**Response:**
+```json
+{
+  "ok": true,
+  "message": "Tapped Calm River"
+}
+```
+
+`ok` is false if nothing happened, and `message` says why (for example, `Music is off`).
+
 ## Future Integrations
 
 The system is designed to support any integration type:
@@ -237,6 +254,7 @@ The system is designed to support any integration type:
 ```
 
 Add new integration types by:
-1. Adding a case in `IntegrationService.executeCardAction()`
+1. Adding a case in `IntegrationService.execute_card_action()`
 2. Implementing the integration service
 3. Passing it to `IntegrationService` constructor
+4. Listing the type under a feature in `feature_service.py`, so it can be switched off

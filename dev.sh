@@ -247,6 +247,7 @@ main() {
     log ""
     log "  Backend:  http://localhost:8765"
     log "  Open:     http://localhost:5173$PAGE_PATH (or check Vite output above)"
+    log "  Phone:    http://localhost:5173/remote.html, or Vite's Network address on a phone"
     log "  Health:   http://localhost:8765/health"
     log "  WebSocket: ws://localhost:8765/ws"
     log ""

@@ -63,6 +63,14 @@ After changing configuration:
 sudo systemctl restart riverhub
 ```
 
+## Phone Page
+
+Cards, playback and settings can be managed from a phone on the same network at
+`http://riverhub.local:8765/remote` (or `http://<pi-ip>:8765/remote`).
+
+Feature switches are saved in `backend/settings.json`. Deleting that file and
+restarting the backend restores the defaults.
+
 ## Managing Services
 
 ### Backend Service
