@@ -1,11 +1,20 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Dict, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.requests import HTTPConnection
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -34,98 +43,32 @@ RFID_MODE = os.getenv("RFID_MODE", "mock")
 RFID_POLL_INTERVAL = float(os.getenv("RFID_POLL_INTERVAL", "0.5"))
 RFID_REMOVAL_SECONDS = float(os.getenv("RFID_REMOVAL_SECONDS", "2.0"))
 SONOS_SPEAKER_NAME = os.getenv("SONOS_SPEAKER_NAME", "Bedroom")
-SONOS_POLL_INTERVAL = float(os.getenv("SONOS_POLL_INTERVAL", "1.5"))
-SONOS_RECONNECT_INTERVAL = float(os.getenv("SONOS_RECONNECT_INTERVAL", "5.0"))
-SONOS_REQUEST_TIMEOUT = float(os.getenv("SONOS_REQUEST_TIMEOUT", "5.0"))
-SONOS_FAILURE_THRESHOLD = int(os.getenv("SONOS_FAILURE_THRESHOLD", "2"))
-SONOS_WAKE_ON_LAN = os.getenv("SONOS_WAKE_ON_LAN", "true").lower() == "true"
+SONOS_OPTIONS: Dict[str, Any] = {
+    "poll_interval": float(os.getenv("SONOS_POLL_INTERVAL", "1.5")),
+    "reconnect_interval": float(os.getenv("SONOS_RECONNECT_INTERVAL", "5.0")),
+    "request_timeout": float(os.getenv("SONOS_REQUEST_TIMEOUT", "5.0")),
+    "failure_threshold": int(os.getenv("SONOS_FAILURE_THRESHOLD", "2")),
+    "wake_on_lan": os.getenv("SONOS_WAKE_ON_LAN", "true").lower() == "true",
+}
 STATIC_FILES = os.getenv("STATIC_FILES", "../frontend/dist")
 CARD_MAPPINGS_FILE = os.getenv("CARD_MAPPINGS_FILE", "card-mappings.json")
 
-# Global service instances
-rfid_service: Optional[RFIDService] = None
-sonos_service: Optional[SonosService] = None
-card_mapping_service: Optional[CardMappingService] = None
-ws_manager: Optional[WebSocketManager] = None
-integration_service: Optional[IntegrationService] = None
+
+@dataclass
+class Services:
+    rfid: RFIDService
+    sonos: SonosService
+    card_mappings: CardMappingService
+    ws_manager: WebSocketManager
+    integration: IntegrationService
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Lifespan context manager for startup and shutdown"""
-    # Startup
-    logger.info("🚀 Starting RiverHub backend...")
-    logger.info(f"Environment: {NODE_ENV}")
-    logger.info(f"Port: {PORT}")
-    logger.info(f"RFID Mode: {RFID_MODE}")
-
-    global rfid_service, sonos_service, card_mapping_service, ws_manager, integration_service
-
-    # Initialize services
-    logger.info("\n📦 Initializing services...")
-
-    # 1. Card Mapping Service
-    card_mapping_service = CardMappingService(CARD_MAPPINGS_FILE)
-    try:
-        await card_mapping_service.load()
-    except Exception:
-        # Keep the clock and controls alive; the watcher reloads once it's fixed
-        logger.error("Continuing without card mappings until the file is fixed")
-    await card_mapping_service.start_watching()
-
-    # 2. RFID Service
-    rfid_service = RFIDService(
-        mode=RFID_MODE,
-        poll_interval=RFID_POLL_INTERVAL,
-        removal_seconds=RFID_REMOVAL_SECONDS,
-    )
-
-    # 3. Sonos Service (finds the speaker in the background once polling starts)
-    sonos_service = SonosService(
-        SONOS_SPEAKER_NAME,
-        poll_interval=SONOS_POLL_INTERVAL,
-        reconnect_interval=SONOS_RECONNECT_INTERVAL,
-        request_timeout=SONOS_REQUEST_TIMEOUT,
-        failure_threshold=SONOS_FAILURE_THRESHOLD,
-        wake_on_lan=SONOS_WAKE_ON_LAN,
-    )
-
-    # 4. WebSocket Manager
-    ws_manager = WebSocketManager()
-
-    # 5. Integration Service (connects everything)
-    integration_service = IntegrationService(
-        rfid_service, sonos_service, card_mapping_service, ws_manager
-    )
-    await integration_service.setup()
-
-    logger.info(f"\n✅ RiverHub backend running on port {PORT}")
-    logger.info(f"   WebSocket: ws://localhost:{PORT}/ws")
-    logger.info(f"   Health check: http://localhost:{PORT}/health")
-
-    yield
-
-    # Shutdown
-    logger.info("\n🛑 Shutting down gracefully...")
-    if integration_service:
-        await integration_service.shutdown()
-    if card_mapping_service:
-        await card_mapping_service.stop_watching()
-    logger.info("✅ Shutdown complete")
+def get_services(connection: HTTPConnection) -> Services:
+    """The running app's services, for HTTP and WebSocket routes alike"""
+    return connection.app.state.services
 
 
-# Create FastAPI app
-app = FastAPI(title="RiverHub Backend", lifespan=lifespan)
-
-# CORS middleware for development
-if NODE_ENV == "development":
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://localhost:5174"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+router = APIRouter()
 
 
 # Pydantic models for API
@@ -138,31 +81,31 @@ class CardMappingCreate(BaseModel):
 # HTTP API Endpoints
 
 
-@app.get("/health")
-async def health_check():
+@router.get("/health")
+async def health_check(services: Services = Depends(get_services)):
     """Health check endpoint"""
     return {
         "status": "ok",
         "environment": NODE_ENV,
         "rfid": {
-            "mode": RFID_MODE,
-            "running": rfid_service.is_running() if rfid_service else False,
+            "mode": services.rfid.mode,
+            "running": services.rfid.is_running(),
         },
         "sonos": {
-            "connected": sonos_service.is_reachable() if sonos_service else False,
-            "speaker": SONOS_SPEAKER_NAME,
+            "connected": services.sonos.is_reachable(),
+            "speaker": services.sonos.speaker_name,
         },
         "websocket": {
-            "clients": ws_manager.get_client_count() if ws_manager else 0,
+            "clients": services.ws_manager.get_client_count(),
         },
     }
 
 
-@app.get("/api/cards")
-async def get_cards():
+@router.get("/api/cards")
+async def get_cards(services: Services = Depends(get_services)):
     """Get all card mappings"""
     try:
-        mappings = card_mapping_service.get_all_mappings()
+        mappings = services.card_mappings.get_all_mappings()
         return {
             "cards": {
                 card_id: {
@@ -178,11 +121,15 @@ async def get_cards():
         raise HTTPException(status_code=500, detail=str(error))
 
 
-@app.post("/api/cards/{card_id}")
-async def create_or_update_card(card_id: str, mapping: CardMappingCreate):
+@router.post("/api/cards/{card_id}")
+async def create_or_update_card(
+    card_id: str,
+    mapping: CardMappingCreate,
+    services: Services = Depends(get_services),
+):
     """Create or update a card mapping"""
     try:
-        await card_mapping_service.set_mapping(
+        await services.card_mappings.set_mapping(
             card_id, mapping.type, mapping.data, mapping.name
         )
         return {"success": True, "cardId": card_id, "type": mapping.type}
@@ -191,11 +138,11 @@ async def create_or_update_card(card_id: str, mapping: CardMappingCreate):
         raise HTTPException(status_code=500, detail=str(error))
 
 
-@app.delete("/api/cards/{card_id}")
-async def delete_card(card_id: str):
+@router.delete("/api/cards/{card_id}")
+async def delete_card(card_id: str, services: Services = Depends(get_services)):
     """Delete a card mapping"""
     try:
-        deleted = await card_mapping_service.delete_mapping(card_id)
+        deleted = await services.card_mappings.delete_mapping(card_id)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Card {card_id} not found")
         return {"success": True, "cardId": card_id}
@@ -206,11 +153,11 @@ async def delete_card(card_id: str):
         raise HTTPException(status_code=500, detail=str(error))
 
 
-@app.get("/api/favorites")
-async def get_favorites():
+@router.get("/api/favorites")
+async def get_favorites(services: Services = Depends(get_services)):
     """Get Sonos favorites"""
     try:
-        favorites = await sonos_service.get_favorites()
+        favorites = await services.sonos.get_favorites()
         return {"count": len(favorites), "favorites": favorites}
     except Exception as error:
         logger.error(f"Error fetching favorites: {error}")
@@ -220,43 +167,118 @@ async def get_favorites():
 # WebSocket endpoint
 
 
-@app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
+@router.websocket("/ws")
+async def websocket_endpoint(
+    websocket: WebSocket, services: Services = Depends(get_services)
+):
     """WebSocket endpoint for real-time communication"""
-    await ws_manager.connect(websocket)
+    await services.ws_manager.connect(websocket)
     try:
         while True:
             # Receive message from client
             data = await websocket.receive_json()
             # Handle message
-            await integration_service.handle_websocket_message(data, websocket)
+            await services.integration.handle_websocket_message(data, websocket)
     except WebSocketDisconnect:
-        ws_manager.disconnect(websocket)
+        services.ws_manager.disconnect(websocket)
     except Exception as error:
         logger.error(f"WebSocket error: {error}")
-        ws_manager.disconnect(websocket)
+        services.ws_manager.disconnect(websocket)
 
 
-# Static file serving (production)
-if NODE_ENV == "production":
-    static_dir = Path(STATIC_FILES)
-    if static_dir.exists():
-        logger.info(f"Serving static files from: {static_dir}")
+def serve_frontend(app: FastAPI, static_dir: Path) -> None:
+    """Serve the built frontend. Its catch-all route must be registered last."""
+    logger.info(f"Serving static files from: {static_dir}")
 
-        # Serve assets directory
-        app.mount(
-            "/assets",
-            StaticFiles(directory=str(static_dir / "assets")),
-            name="assets",
+    app.mount(
+        "/assets",
+        StaticFiles(directory=str(static_dir / "assets")),
+        name="assets",
+    )
+
+    # SPA fallback - serve index.html for all other routes
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        index_file = static_dir / "index.html"
+        if index_file.exists():
+            return FileResponse(index_file)
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def create_rfid_service() -> RFIDService:
+    return RFIDService(
+        mode=RFID_MODE,
+        poll_interval=RFID_POLL_INTERVAL,
+        removal_seconds=RFID_REMOVAL_SECONDS,
+    )
+
+
+def create_sonos_service(card_mappings: CardMappingService) -> SonosService:
+    """The configured speaker, found in the background once polling starts"""
+    return SonosService(SONOS_SPEAKER_NAME, **SONOS_OPTIONS)
+
+
+def create_app(
+    create_rfid: Callable[[], RFIDService] = create_rfid_service,
+    create_sonos: Callable[[CardMappingService], SonosService] = create_sonos_service,
+    card_mappings_file: str = CARD_MAPPINGS_FILE,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        logger.info("🚀 Starting RiverHub backend...")
+        logger.info(f"Environment: {NODE_ENV}")
+        logger.info(f"Port: {PORT}")
+
+        card_mappings = CardMappingService(card_mappings_file)
+        try:
+            await card_mappings.load()
+        except Exception:
+            # Keep the clock and controls alive; the watcher reloads once it's fixed
+            logger.error("Continuing without card mappings until the file is fixed")
+        await card_mappings.start_watching()
+
+        rfid = create_rfid()
+        sonos = create_sonos(card_mappings)
+        ws_manager = WebSocketManager()
+        integration = IntegrationService(rfid, sonos, card_mappings, ws_manager)
+        app.state.services = Services(
+            rfid, sonos, card_mappings, ws_manager, integration
+        )
+        await integration.setup()
+
+        logger.info(f"✅ RiverHub backend running on port {PORT}")
+        logger.info(f"   RFID mode: {rfid.mode}")
+        logger.info(f"   WebSocket: ws://localhost:{PORT}/ws")
+        logger.info(f"   Health check: http://localhost:{PORT}/health")
+
+        yield
+
+        logger.info("🛑 Shutting down gracefully...")
+        await integration.shutdown()
+        await card_mappings.stop_watching()
+        logger.info("✅ Shutdown complete")
+
+    app = FastAPI(title="RiverHub Backend", lifespan=lifespan)
+
+    if NODE_ENV == "development":
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=["http://localhost:5173", "http://localhost:5174"],
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
         )
 
-        # SPA fallback - serve index.html for all other routes
-        @app.get("/{full_path:path}")
-        async def serve_spa(full_path: str):
-            index_file = static_dir / "index.html"
-            if index_file.exists():
-                return FileResponse(index_file)
-            raise HTTPException(status_code=404, detail="Not found")
+    app.include_router(router)
+
+    static_dir = Path(STATIC_FILES)
+    if NODE_ENV == "production" and static_dir.exists():
+        serve_frontend(app, static_dir)
+
+    return app
+
+
+app = create_app()
 
 
 if __name__ == "__main__":
