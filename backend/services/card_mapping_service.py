@@ -74,17 +74,16 @@ class CardMappingService:
         name: Optional[str] = None,
     ) -> None:
         """Set mapping for a card ID"""
+        await self.merge_mappings({card_id: CardMapping(type_, data, name)})
+        logger.info(f"Saved mapping for card {card_id} ({type_})")
+
+    async def merge_mappings(self, mappings: Dict[str, CardMapping]) -> None:
+        """Add or replace several cards at once, keeping all others"""
         if not self.loaded:
             await self.load()
 
-        self.mappings[card_id] = CardMapping(
-            type=type_,
-            data=data,
-            name=name,
-        )
-
+        self.mappings.update(mappings)
         await self._save()
-        logger.info(f"Saved mapping for card {card_id} ({type_})")
 
     async def delete_mapping(self, card_id: str) -> bool:
         """Delete mapping for a card ID"""

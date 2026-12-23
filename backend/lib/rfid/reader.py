@@ -2,6 +2,7 @@ import logging
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections import deque
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -67,43 +68,22 @@ class RealRFIDReader(RFIDReaderInterface):
 
 
 class MockRFIDReader(RFIDReaderInterface):
-    """Mock RFID reader for testing without hardware"""
+    """Stands in for the hardware: reads a card only when told one was tapped"""
 
     def __init__(self):
-        self.mock_cards: dict[str, str] = {
-            "mock123": "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
-            "mock456": "spotify:playlist:37i9dQZF1DX0XUsuxWHRQd",
-            "mock789": "spotify:playlist:37i9dQZF1DXaPCIWxzZwR1",
-        }
-        self.current_card_index = 0
-        self.card_ids = list(self.mock_cards.keys())
-        self.simulated_card_present = False
-        self.last_mock_read_time = 0
+        # Taps arrive from another thread; deque appends and pops are atomic
+        self._waiting_tap: deque[str] = deque(maxlen=1)
         logger.info("Mock RFID reader initialized")
-        logger.info(f"Available mock cards: {', '.join(self.card_ids)}")
+
+    def tap(self, card_id: str) -> None:
+        """Briefly present a card, replacing any that hasn't been read yet"""
+        self._waiting_tap.append(card_id)
 
     def read_card(self) -> Optional[tuple[str, str]]:
-        """
-        Simulate card reading. Returns a card every 5 seconds in rotation.
-        This simulates a user tapping different cards.
-        """
-        current_time = time.time()
-
-        # Simulate a card tap every 5 seconds
-        if current_time - self.last_mock_read_time >= 5.0:
-            self.last_mock_read_time = current_time
-            card_id = self.card_ids[self.current_card_index]
-            data = self.mock_cards[card_id]
-            self.current_card_index = (self.current_card_index + 1) % len(self.card_ids)
-            logger.info(f"Mock card read: {card_id} -> {data}")
-            return (card_id, data)
-
-        return None
+        return (self._waiting_tap.pop(), "") if self._waiting_tap else None
 
     def write_card(self, data: str) -> bool:
-        """Simulate writing to a card"""
         logger.info(f"Mock: Would write data: {data}")
-        # In mock mode, just log and return success
         return True
 
 

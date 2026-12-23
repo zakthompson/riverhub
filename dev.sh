@@ -4,7 +4,8 @@
 #
 # This script works on both Raspberry Pi and development machines:
 # - Auto-detects platform (Pi vs dev machine)
-# - Sets RFID_MODE=real on Pi, RFID_MODE=mock on dev machines
+# - Pi: runs the real app with real RFID hardware
+# - Dev machine: runs the dev server, which simulates the hub (see README.md)
 # - Hot reloads Python backend changes (uvicorn --reload)
 # - Starts frontend dev server
 #
@@ -73,6 +74,10 @@ cleanup() {
         echo "$pids" | xargs kill -9 2>/dev/null || true
     fi
 
+    if [ -n "$DEV_SESSION_FILE" ]; then
+        rm -f "$DEV_SESSION_FILE"
+    fi
+
     log_success "Cleanup complete"
     exit 0
 }
@@ -118,7 +123,7 @@ install_backend_deps() {
     # Install main backend dependencies (FastAPI, SoCo, etc.)
     if [ ! -f "venv/.deps_installed" ] || [ "requirements.txt" -nt "venv/.deps_installed" ]; then
         log "Installing Python backend dependencies..."
-        if venv/bin/pip install -r requirements.txt; then
+        if venv/bin/python -m pip install -r requirements.txt; then
             touch venv/.deps_installed
             log_success "✓ Backend Python dependencies installed"
         else
@@ -133,7 +138,7 @@ install_backend_deps() {
     if [ "$PLATFORM" = "pi" ]; then
         if [ ! -f "venv/.deps_pi_installed" ] || [ "lib/rfid/requirements-pi.txt" -nt "venv/.deps_pi_installed" ]; then
             log "Installing Python dependencies (Raspberry Pi RFID hardware)..."
-            if venv/bin/pip install -r lib/rfid/requirements-pi.txt; then
+            if venv/bin/python -m pip install -r lib/rfid/requirements-pi.txt; then
                 touch venv/.deps_pi_installed
                 log_success "✓ Raspberry Pi RFID hardware dependencies installed"
             else
@@ -167,6 +172,8 @@ main() {
 
     if [ "$PLATFORM" = "pi" ]; then
         export RFID_MODE=real
+        BACKEND_APP=main:app
+        PAGE_PATH=/
         echo -e "${CYAN}"
         echo "╔════════════════════════════════════════════════════════╗"
         echo "║  🥧 Running on Raspberry Pi - Using real RFID hardware ║"
@@ -174,9 +181,14 @@ main() {
         echo -e "${NC}"
     else
         export RFID_MODE=mock
+        BACKEND_APP=dev_server:app
+        PAGE_PATH=/dev.html
+        # Remembers the chosen speaker across hot reloads, but not across runs
+        DEV_SESSION_FILE=$(mktemp)
+        export DEV_SESSION_FILE
         echo -e "${CYAN}"
         echo "╔════════════════════════════════════════════════════════╗"
-        echo "║  💻 Running on dev machine - Using mock RFID           ║"
+        echo "║  💻 Running on dev machine - Simulating the hub        ║"
         echo "╚════════════════════════════════════════════════════════╝"
         echo -e "${NC}"
     fi
@@ -216,7 +228,8 @@ main() {
     log "Starting Python backend (FastAPI + uvicorn)..."
     log "  - Hot reload: Python files (*.py)"
     log "  - Port: 8765"
-    venv/bin/uvicorn main:app --reload --host 0.0.0.0 --port 8765 &
+    venv/bin/python -m uvicorn "$BACKEND_APP" --reload --reload-exclude "tests/*" \
+        --no-access-log --host 0.0.0.0 --port 8765 &
     BACKEND_PID=$!
 
     # Give backend a moment to start
@@ -233,7 +246,7 @@ main() {
     log_success "=== Development servers running ==="
     log ""
     log "  Backend:  http://localhost:8765"
-    log "  Frontend: http://localhost:5173 (or check Vite output above)"
+    log "  Open:     http://localhost:5173$PAGE_PATH (or check Vite output above)"
     log "  Health:   http://localhost:8765/health"
     log "  WebSocket: ws://localhost:8765/ws"
     log ""

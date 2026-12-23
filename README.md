@@ -41,15 +41,35 @@ See **[PRODUCTION.md](./PRODUCTION.md)** for complete deployment guide.
 
 **What it does:**
 - Auto-detects your platform (Raspberry Pi vs dev machine)
-- Sets `RFID_MODE=real` on Pi, `RFID_MODE=mock` on dev machines
+- On the Pi, runs the real app with real RFID hardware
+- On a dev machine, simulates the hub (see [Dev Page](#dev-page))
 - Hot reloads Python backend changes automatically (uvicorn)
 - Starts backend (Python FastAPI)
 - Starts frontend dev server (Vite)
 
 Access at:
+- **Dev page:** http://localhost:5173/dev.html (dev machine only)
 - **Frontend:** http://localhost:5173
 - **Backend:** http://localhost:8765
 - **Health Check:** http://localhost:8765/health
+
+### Dev Page
+
+On a dev machine, `./dev.sh` serves a page that stands in for the hub, so you can
+work without the Pi, the cards or a speaker: http://localhost:5173/dev.html
+
+- **Preview:** the real app at the hub's 1280x720, scaled to fit. Clicks are taps.
+- **Speaker:** any Sonos speaker in the house, or None, which pretends to play.
+  Speakers in `PROTECTED_SPEAKERS` need confirmation, and nothing plays on a
+  speaker that is grouped with one.
+- **Cards:** pull them from the real hub, or add, edit and remove your own. Changes
+  are saved to your local `backend/card-mappings.json` and never sent to the hub.
+- **Tap:** goes through the same code as a real card, and really plays if a speaker
+  is selected.
+
+Each run starts on None. Hot reloads keep the chosen speaker, and with None they
+also keep the simulated track and volume. Neither the page nor its API
+(`backend/dev_server.py`) runs on the hub.
 
 ### Remote Development (Optional)
 
@@ -134,7 +154,7 @@ This allows manual testing with real RFID cards without constant committing/pull
 - **React** + **TypeScript**
 - **Vite** - Build tool
 - **Tailwind CSS** - Styling
-- **TanStack Query** - State management (if needed)
+- **TanStack Query** - Server state on the dev page
 
 ### Development
 - **ESLint** + **Prettier** - Code quality
@@ -157,6 +177,7 @@ This allows manual testing with real RFID cards without constant committing/pull
 - Auto-reconnection with backoff
 - Universal development script (Pi + dev machine)
 - Hot reload with uvicorn
+- Dev page that simulates the hub, cards and speaker
 
 - Touch media controls and playful clock
 - Speaker outage detection with automatic reconnection
@@ -231,6 +252,10 @@ SONOS_WAKE_ON_LAN=true            # Try to wake an unreachable speaker
 # Card Mappings
 CARD_MAPPINGS_FILE=card-mappings.json
 
+# Dev server only, ignored on the hub
+HUB_URL=http://riverhub.local:8765   # Where "Pull from hub" reads cards
+PROTECTED_SPEAKERS=Nursery Speaker   # Comma-separated, need confirmation
+
 # Logging
 LOG_LEVEL=info                    # Logging level
 ```
@@ -238,7 +263,8 @@ LOG_LEVEL=info                    # Logging level
 ### Frontend `.env`
 
 ```bash
-VITE_WS_URL=ws://localhost:8765  # Backend WebSocket URL
+VITE_WS_URL=ws://localhost:8765/ws  # Backend WebSocket URL
+VITE_API_URL=http://localhost:8765  # Backend address used by the dev page
 ```
 
 ## Project Structure
@@ -247,6 +273,8 @@ VITE_WS_URL=ws://localhost:8765  # Backend WebSocket URL
 riverhub/
 ├── backend/                      # Python backend
 │   ├── main.py                   # FastAPI application entry point
+│   ├── dev_server.py             # Dev entry point: main.py plus a simulated hub
+│   ├── dev/                      # Simulated speaker, speaker switching, dev API
 │   ├── services/                 # Service modules
 │   │   ├── card_mapping_service.py   # Card configuration
 │   │   ├── sonos_service.py          # Sonos control (SoCo)
@@ -263,7 +291,9 @@ riverhub/
 │   └── .env.example              # Environment template
 │
 ├── frontend/                     # React frontend
+│   ├── dev.html                  # Dev page (not part of the production build)
 │   ├── src/
+│   │   ├── dev/                  # Dev page components
 │   │   ├── hooks/                # useSonosState, useOptimisticValue
 │   │   ├── services/             # WebSocket client
 │   │   ├── types/                # TypeScript types

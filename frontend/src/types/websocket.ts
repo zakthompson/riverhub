@@ -14,8 +14,12 @@ export type PlaybackState = 'PLAYING' | 'PAUSED_PLAYBACK' | 'STOPPED' | 'TRANSIT
 export interface CardReadMessage {
   type: 'card_read'
   cardId: string
-  data: string | null
+  data: string | object | null
   timestamp: number
+  name?: string | null
+  error?: string
+  ignored?: boolean
+  reason?: string
 }
 
 export interface SonosStateMessage {
