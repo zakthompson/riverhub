@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlsplit
 
 from fastapi import (
     APIRouter,
@@ -12,8 +13,9 @@ from fastapi import (
     HTTPException,
     WebSocket,
     WebSocketDisconnect,
+    WebSocketException,
+    status,
 )
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.requests import HTTPConnection
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -71,7 +73,20 @@ def get_services(connection: HTTPConnection) -> Services:
     return connection.app.state.services
 
 
-router = APIRouter()
+def require_same_origin(connection: HTTPConnection) -> None:
+    """
+    Keep other websites, open in any browser at home, from controlling the hub.
+    Browsers always say which site is asking. Tools like curl don't, and are fine.
+    """
+    origin = connection.headers.get("origin")
+    if origin is None or urlsplit(origin).netloc == connection.headers.get("host"):
+        return
+    if connection.scope["type"] == "websocket":
+        raise WebSocketException(status.WS_1008_POLICY_VIOLATION)
+    raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed from another website")
+
+
+router = APIRouter(dependencies=[Depends(require_same_origin)])
 
 
 # Pydantic models for API
@@ -79,6 +94,10 @@ class CardMappingCreate(BaseModel):
     type: str
     data: str
     name: Optional[str] = None
+
+
+class FeatureUpdate(BaseModel):
+    enabled: bool
 
 
 # HTTP API Endpoints
@@ -156,6 +175,33 @@ async def delete_card(card_id: str, services: Services = Depends(get_services)):
         raise HTTPException(status_code=500, detail=str(error))
 
 
+@router.post("/api/cards/{card_id}/tap")
+async def tap_card(card_id: str, services: Services = Depends(get_services)):
+    """Do whatever tapping this card on the hub would do"""
+    result = await services.integration.handle_card_read(card_id)
+    return {"ok": result.ok, "message": result.message}
+
+
+@router.get("/api/features")
+async def get_features(services: Services = Depends(get_services)):
+    """List the features that can be switched on and off"""
+    return {"features": services.features.describe()}
+
+
+@router.put("/api/features/{feature_id}")
+async def update_feature(
+    feature_id: str,
+    update: FeatureUpdate,
+    services: Services = Depends(get_services),
+):
+    """Switch a feature on or off"""
+    try:
+        warnings = await services.integration.set_feature(feature_id, update.enabled)
+    except KeyError:
+        raise HTTPException(404, f"Feature {feature_id} not found")
+    return {"features": services.features.describe(), "warnings": warnings}
+
+
 @router.get("/api/favorites")
 async def get_favorites(services: Services = Depends(get_services)):
     """Get Sonos favorites"""
@@ -177,6 +223,7 @@ async def websocket_endpoint(
     """WebSocket endpoint for real-time communication"""
     await services.ws_manager.connect(websocket)
     try:
+        await services.integration.send_current_state(websocket)
         while True:
             # Receive message from client
             data = await websocket.receive_json()
@@ -189,6 +236,13 @@ async def websocket_endpoint(
         services.ws_manager.disconnect(websocket)
 
 
+def serve_page(page: Path) -> FileResponse:
+    if not page.exists():
+        raise HTTPException(status_code=404, detail="Not found")
+    # A page kept from before an update would ask for files that no longer exist
+    return FileResponse(page, headers={"Cache-Control": "no-cache"})
+
+
 def serve_frontend(app: FastAPI, static_dir: Path) -> None:
     """Serve the built frontend. Its catch-all route must be registered last."""
     logger.info(f"Serving static files from: {static_dir}")
@@ -199,13 +253,14 @@ def serve_frontend(app: FastAPI, static_dir: Path) -> None:
         name="assets",
     )
 
+    @app.get("/remote")
+    async def serve_remote():
+        return serve_page(static_dir / "remote.html")
+
     # SPA fallback - serve index.html for all other routes
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
-        index_file = static_dir / "index.html"
-        if index_file.exists():
-            return FileResponse(index_file)
-        raise HTTPException(status_code=404, detail="Not found")
+        return serve_page(static_dir / "index.html")
 
 
 def create_rfid_service() -> RFIDService:
@@ -268,15 +323,6 @@ def create_app(
         logger.info("✅ Shutdown complete")
 
     app = FastAPI(title="RiverHub Backend", lifespan=lifespan)
-
-    if NODE_ENV == "development":
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=["http://localhost:5173", "http://localhost:5174"],
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
 
     app.include_router(router)
 

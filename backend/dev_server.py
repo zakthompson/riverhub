@@ -10,7 +10,7 @@ from typing import Any, FrozenSet
 
 from fastapi import FastAPI
 
-# The frontend dev server needs the CORS headers main only sends in development
+# In production main serves the built frontend, whose catch-all would hide /dev
 os.environ["NODE_ENV"] = "development"
 
 from dev.routes import create_dev_router  # noqa: E402

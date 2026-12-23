@@ -190,3 +190,12 @@ def test_failed_pull_changes_nothing(client, monkeypatch):
 def test_blank_protected_speakers_setting_protects_none():
     assert dev_server.parse_names("") == frozenset()
     assert dev_server.parse_names(" Nursery Speaker, Den ") == {NURSERY, "Den"}
+
+
+def test_tapping_does_nothing_while_music_is_off(client):
+    client.put("/api/features/music", json={"enabled": False})
+    with client.websocket_connect("/ws") as websocket:
+        tap(client)
+        assert wait_for(websocket, type="card_read")["reason"] == "Music is off"
+        state = wait_for(websocket, type="sonos_state")
+    assert state["currentTrack"] is None
