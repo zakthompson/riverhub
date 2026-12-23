@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from typing import Any, Awaitable, Callable, FrozenSet, List, Optional, Union
 
 import soco
@@ -26,6 +27,12 @@ COMMANDS = frozenset(
 )
 
 
+# Every SonosService has its own worker thread, but SoCo's caches are shared and
+# unlocked. Here speakers come and go and searches run alongside them, so SoCo
+# calls take turns. The group check below relies on those caches.
+_soco_lock = threading.Lock()
+
+
 class ConfirmationRequiredError(Exception):
     """A protected speaker was selected without confirmation."""
 
@@ -35,8 +42,9 @@ class ProtectedSpeakerError(Exception):
 
 
 def discover_speaker_names() -> List[str]:
-    devices = soco.discover(timeout=DISCOVERY_TIMEOUT_SECONDS) or ()
-    return sorted({device.player_name for device in devices})
+    with _soco_lock:
+        devices = soco.discover(timeout=DISCOVERY_TIMEOUT_SECONDS) or ()
+        return sorted({device.player_name for device in devices})
 
 
 class GuardedSonosService(SonosService):
@@ -46,8 +54,12 @@ class GuardedSonosService(SonosService):
         super().__init__(speaker_name, **options)
         self._off_limits = protected - {speaker_name}
 
-    async def discover(self) -> List[str]:
-        return await self._run(discover_speaker_names)
+    async def _run(self, func: Callable[..., Any], *args: Any) -> Any:
+        def take_turn() -> Any:
+            with _soco_lock:
+                return func(*args)
+
+        return await super()._run(take_turn)
 
     async def _command(self, func: Callable[..., Any], *args: Any) -> Any:
         return await super()._command(self._run_guarded, func, *args)
@@ -102,9 +114,6 @@ class SwitchableSpeaker:
         return name in self._protected
 
     async def list_speakers(self) -> List[str]:
-        # SoCo's caches are shared and unlocked, so stay on the thread in use
-        if self.selected:
-            return await self._current.discover()
         return await asyncio.to_thread(discover_speaker_names)
 
     async def select(self, name: Optional[str], confirmed: bool = False) -> None:

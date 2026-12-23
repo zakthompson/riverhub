@@ -94,7 +94,12 @@ export function SpeakerPicker() {
           Looking for {current}…
         </p>
       )}
-      <ErrorText error={select.error ?? speaker.error ?? options.error} />
+      {options.data?.length === 0 && (
+        <p role="status" className="text-sm text-amber-300">
+          No speakers found on this network
+        </p>
+      )}
+      <ErrorText errors={[select.error, speaker.error, options.error]} />
     </section>
   )
 }

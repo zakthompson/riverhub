@@ -1,4 +1,6 @@
 import asyncio
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -188,3 +190,56 @@ def test_discovery_lists_each_name_once(monkeypatch):
 def test_discovery_handles_no_speakers(monkeypatch):
     monkeypatch.setattr(switchable_speaker.soco, "discover", lambda timeout: None)
     assert discover_speaker_names() == []
+
+
+def test_speakers_and_discovery_never_use_soco_at_once(monkeypatch):
+    """SoCo's shared caches are unlocked, and the group check relies on them."""
+    active, overlaps = [], []
+
+    def use_soco(*args, **kwargs):
+        overlaps.extend(active)
+        active.append("busy")
+        time.sleep(0.02)
+        active.pop()
+
+    monkeypatch.setattr(switchable_speaker.soco, "discover", use_soco)
+
+    async def scenario():
+        services = [GuardedSonosService(n, PROTECTED) for n in (OFFICE, "Den")]
+        speaker = SwitchableSpeaker(lambda: None, lambda name: services[0], PROTECTED)
+        await asyncio.gather(
+            *(service._run(use_soco) for service in services),
+            speaker.list_speakers(),
+        )
+
+    asyncio.run(scenario())
+    assert overlaps == []
+
+
+def test_switching_does_not_cancel_a_search(monkeypatch):
+    searching, release = threading.Event(), threading.Event()
+
+    def discover(timeout):
+        searching.set()
+        release.wait(1)
+        return [SimpleNamespace(player_name=OFFICE)]
+
+    monkeypatch.setattr(switchable_speaker.soco, "discover", discover)
+
+    async def scenario():
+        speaker = SwitchableSpeaker(
+            create_simulated=lambda: FakeSpeaker("Simulated", [], reachable=True),
+            create_real=lambda name: GuardedSonosService(name, PROTECTED),
+            protected=PROTECTED,
+            selected=OFFICE,
+        )
+        blocker = asyncio.create_task(asyncio.to_thread(discover_speaker_names))
+        await asyncio.to_thread(searching.wait, 1)
+        searches = [asyncio.create_task(speaker.list_speakers()) for _ in range(2)]
+        await asyncio.sleep(0.05)
+        await speaker.select(None)
+        release.set()
+        await blocker
+        return await asyncio.gather(*searches)
+
+    assert asyncio.run(scenario()) == [[OFFICE], [OFFICE]]

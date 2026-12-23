@@ -45,7 +45,7 @@ export function CardList() {
   const form = (card?: Card) => (
     <>
       <CardForm card={card} onSave={save.mutate} onCancel={() => edit(null)} />
-      <ErrorText error={save.error} />
+      <ErrorText errors={[save.error]} />
     </>
   )
 
@@ -62,7 +62,7 @@ export function CardList() {
           Pulled {pull.data.pulled} cards from the hub
         </p>
       )}
-      <ErrorText error={pull.error ?? tap.error ?? remove.error ?? cards.error} />
+      <ErrorText errors={[pull.error, tap.error, remove.error, cards.error]} />
 
       <ul className="-mr-3 flex min-h-0 flex-col gap-2 overflow-y-auto pr-3">
         {cards.data?.map((card) => (
