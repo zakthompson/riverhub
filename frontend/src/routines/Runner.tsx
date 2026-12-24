@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Celebration } from './Celebration'
 import type { RoutineId, RoutineItem } from './items'
 import {
@@ -14,7 +14,7 @@ import { Screen } from './Screen'
 import { StarBurst } from './StarBurst'
 import { Tick } from './Tick'
 import { TouchButton } from './TouchButton'
-import { useCardGestures } from './useCardGestures'
+import { isSliding, useCardGestures } from './useCardGestures'
 
 // How long a checked card stays, for River to enjoy it
 const REWARD_MS = 1000
@@ -41,6 +41,7 @@ interface RunnerProps {
 export function Runner({ routineId, items, onExit }: RunnerProps) {
   const [progress, setProgress] = useState(() => startProgress(items.length))
   const [isRewarding, setIsRewarding] = useState(false)
+  const cardsRef = useRef<HTMLUListElement>(null)
 
   useEffect(() => {
     if (!isRewarding) return
@@ -58,6 +59,12 @@ export function Runner({ routineId, items, onExit }: RunnerProps) {
     }
     setProgress(toggleCurrent(progress))
     setIsRewarding(!progress.checked[index])
+  }
+
+  const skip = () => {
+    // Tapping twice would pass over a card that has barely come into view
+    if (cardsRef.current && isSliding(cardsRef.current)) return
+    setProgress(goToNextUnchecked(progress))
   }
 
   const { dragOffset, handlers } = useCardGestures({
@@ -78,7 +85,7 @@ export function Runner({ routineId, items, onExit }: RunnerProps) {
       header={<ProgressStrip items={items} progress={progress} />}
     >
       <div className="relative min-h-0 flex-1 overflow-hidden rounded-[44px] bg-(--panel)">
-        <ul className="absolute inset-0 cursor-grab" {...handlers}>
+        <ul ref={cardsRef} className="absolute inset-0 cursor-grab" {...handlers}>
           {items.map(({ id, name, image }, index) => {
             const isCurrent = index === progress.current
             const isChecked = progress.checked[index]
@@ -110,7 +117,7 @@ export function Runner({ routineId, items, onExit }: RunnerProps) {
         </ul>
         {canSkip(progress) && (
           <TouchButton
-            onPress={() => setProgress(goToNextUnchecked(progress))}
+            onPress={skip}
             disabled={isRewarding}
             className="absolute bottom-5 left-1/2 -translate-x-1/2 rounded-full bg-white/35 px-11 py-3 text-[30px] leading-tight font-extrabold text-(--ink)"
           >

@@ -39,35 +39,19 @@ function ItemSwitch({ item, isOn, onSwitch }: ItemSwitchProps) {
   )
 }
 
-interface EditRoutineProps {
-  id: RoutineId
-  /** null while the hub can't be reached */
-  itemIds: string[] | null
+interface ItemListProps {
+  itemIds: string[]
   onSave: (itemIds: string[]) => void
-  onClose: () => void
-  errors: (Error | null)[]
 }
 
-export function EditRoutine({ id, itemIds, onSave, onClose, errors }: EditRoutineProps) {
-  const chosen = findItems(itemIds ?? [])
+function ItemList({ itemIds, onSave }: ItemListProps) {
+  const chosen = findItems(itemIds)
   const chosenIds = chosen.map((item) => item.id)
   const others = ITEMS.filter((item) => !chosen.includes(item))
   const { draggedIndex, handleProps, rowStyle } = useDragOrder(chosenIds, onSave)
 
-  if (!itemIds) {
-    return (
-      <Sheet title={ROUTINE_NAMES[id]} onClose={onClose}>
-        <p role="status">Connecting to the hub…</p>
-      </Sheet>
-    )
-  }
-
   return (
-    <Sheet title={ROUTINE_NAMES[id]} onClose={onClose}>
-      {/* Stays in sight, as the list is longer than the screen */}
-      <div className="sticky top-0 z-10 bg-slate-950 empty:hidden">
-        <ErrorText errors={errors} />
-      </div>
+    <>
       <section className="flex flex-col gap-2">
         <p className="text-sm text-slate-400">
           {chosen.length > 0
@@ -111,6 +95,31 @@ export function EditRoutine({ id, itemIds, onSave, onClose, errors }: EditRoutin
             ))}
           </ul>
         </section>
+      )}
+    </>
+  )
+}
+
+interface EditRoutineProps {
+  id: RoutineId
+  /** null while the hub can't be reached */
+  itemIds: string[] | null
+  onSave: (itemIds: string[]) => void
+  onClose: () => void
+  errors: (Error | null)[]
+}
+
+export function EditRoutine({ id, itemIds, onSave, onClose, errors }: EditRoutineProps) {
+  return (
+    <Sheet title={ROUTINE_NAMES[id]} onClose={onClose}>
+      {/* Stays in sight, as the list is longer than the screen */}
+      <div className="sticky top-0 z-10 bg-slate-950 empty:hidden">
+        <ErrorText errors={errors} />
+      </div>
+      {itemIds ? (
+        <ItemList itemIds={itemIds} onSave={onSave} />
+      ) : (
+        <p role="status">Connecting to the hub…</p>
       )}
     </Sheet>
   )

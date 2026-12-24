@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import { moveItem } from './moveItem'
 
+// A finger that is only resting on a handle shouldn't scroll the list
+const MIN_DRAG_PX = 8
 // Holding a row this close to the top or bottom of the screen scrolls the list
 const SCROLL_ZONE_PX = 90
 const MAX_SCROLL_PX_PER_FRAME = 10
@@ -19,6 +21,7 @@ interface Drag {
   startY: number
   startScroll: number
   y: number
+  hasMoved: boolean
 }
 
 /**
@@ -34,8 +37,8 @@ export function useDragOrder(ids: string[], onReorder: (ids: string[]) => void) 
     if (!isDragging) return
     let frame = requestAnimationFrame(function follow() {
       if (!drag.current) return
-      const { index, rowHeight, scroller, startY, startScroll, y } = drag.current
-      scroller.scrollTop += scrollSpeed(y)
+      const { index, rowHeight, scroller, startY, startScroll, y, hasMoved } = drag.current
+      if (hasMoved) scroller.scrollTop += scrollSpeed(y)
       const wanted = y - startY + scroller.scrollTop - startScroll
       const offset = Math.max(
         -index * rowHeight,
@@ -68,12 +71,15 @@ export function useDragOrder(ids: string[], onReorder: (ids: string[]) => void) 
         startY: event.clientY,
         startScroll: scroller.scrollTop,
         y: event.clientY,
+        hasMoved: false,
       }
       event.currentTarget.setPointerCapture(event.pointerId)
       setDragged({ index, to: index, offset: 0 })
     },
     onPointerMove: (event: PointerEvent) => {
-      if (event.pointerId === drag.current?.pointerId) drag.current.y = event.clientY
+      if (event.pointerId !== drag.current?.pointerId) return
+      drag.current.y = event.clientY
+      drag.current.hasMoved ||= Math.abs(event.clientY - drag.current.startY) >= MIN_DRAG_PX
     },
     onPointerUp: (event: PointerEvent) => {
       if (event.pointerId !== drag.current?.pointerId) return
