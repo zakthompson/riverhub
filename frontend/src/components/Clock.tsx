@@ -1,15 +1,7 @@
-import { useEffect, useState } from 'react'
+import { isDaytime, useNow } from '../hooks/useNow'
 
 export function Clock() {
-  const [time, setTime] = useState(new Date())
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setTime(new Date())
-    }, 1000)
-
-    return () => clearInterval(timer)
-  }, [])
+  const time = useNow()
 
   const hour24 = time.getHours()
   const hour12 = hour24 % 12 || 12
@@ -22,9 +14,7 @@ export function Clock() {
   const month = time.toLocaleDateString('en-US', { month: 'long' }).toUpperCase()
   const year = time.getFullYear().toString()
 
-  const currentHour = time.getHours()
-  const isDaytime = currentHour >= 6 && currentHour < 18
-  const bgColor = isDaytime ? 'bg-white' : 'bg-gray-800'
+  const bgColor = isDaytime(time) ? 'bg-white' : 'bg-gray-800'
 
   return (
     <div className={`flex h-screen items-center justify-center ${bgColor}`}>

@@ -1,23 +1,37 @@
+import { useState } from 'react'
 import { Clock } from './components/Clock'
 import { MediaControls } from './components/MediaControls'
 import { SpeakerUnreachable } from './components/SpeakerUnreachable'
-import { hasMusicLoaded, isFeatureOn, MUSIC, useHubState } from './hooks/useHubState'
+import { hasMusicLoaded, isFeatureOn, MUSIC, ROUTINES, useHubState } from './hooks/useHubState'
+import { Dock } from './routines/Dock'
+import { RoutinesScreen } from './routines/RoutinesScreen'
 
 function App() {
-  const { speaker, features } = useHubState()
+  const { speaker, features, routines } = useHubState()
+  const [isInRoutines, setIsInRoutines] = useState(false)
 
-  if (features && !isFeatureOn(features, MUSIC)) return <Clock />
+  // Losing touch with the hub mustn't interrupt a routine, so only a known "off" does
+  const areRoutinesOff = !!features && !isFeatureOn(features, ROUTINES)
+  if (isInRoutines && areRoutinesOff) setIsInRoutines(false)
 
-  if (!features || !speaker?.isReachable) {
-    return (
-      <>
-        <Clock />
-        <SpeakerUnreachable />
-      </>
-    )
+  if (isInRoutines) {
+    return <RoutinesScreen routines={routines} onExit={() => setIsInRoutines(false)} />
   }
 
-  return hasMusicLoaded(speaker) ? <MediaControls speaker={speaker} /> : <Clock />
+  const isMusicOff = !!features && !isFeatureOn(features, MUSIC)
+  const isSpeakerKnown = !!features && !!speaker?.isReachable
+
+  if (!isMusicOff && isSpeakerKnown && hasMusicLoaded(speaker)) {
+    return <MediaControls speaker={speaker} />
+  }
+
+  return (
+    <>
+      <Clock />
+      {features && !areRoutinesOff && <Dock onOpenRoutines={() => setIsInRoutines(true)} />}
+      {!isMusicOff && !isSpeakerKnown && <SpeakerUnreachable />}
+    </>
+  )
 }
 
 export default App

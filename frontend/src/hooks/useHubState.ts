@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { webSocketClient } from '../services/websocket'
+import type { Routines } from '../routines/items'
 import type { Feature, SonosStateMessage } from '../types/websocket'
 
 // The backend reports at least every ~15s, even while the speaker is unreachable
 const STALE_AFTER_MS = 30000
 
 export const MUSIC = 'music'
+export const ROUTINES = 'routines'
 
 export const isFeatureOn = (features: Feature[], id: string) =>
   features.some((feature) => feature.id === id && feature.enabled)
@@ -17,10 +19,16 @@ export const hasMusicLoaded = (speaker: SonosStateMessage) =>
 interface HubState {
   speaker: SonosStateMessage | null
   features: Feature[] | null
+  routines: Routines | null
   isStopPending: boolean
 }
 
-const UNKNOWN: HubState = { speaker: null, features: null, isStopPending: false }
+const UNKNOWN: HubState = {
+  speaker: null,
+  features: null,
+  routines: null,
+  isStopPending: false,
+}
 
 /** Latest state of the hub. Whatever we can't vouch for is null. */
 export function useHubState(): HubState {
@@ -51,6 +59,8 @@ export function useHubState(): HubState {
           features: message.features,
           isStopPending: message.stopPending,
         }))
+      } else if (message.type === 'routines') {
+        setHubState((current) => ({ ...current, routines: message.routines }))
       } else if (message.type === 'sonos_state') {
         setHubState((current) => ({ ...current, speaker: message }))
         restartStaleTimer()

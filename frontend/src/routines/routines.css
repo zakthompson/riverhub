@@ -1,0 +1,85 @@
+@import '@fontsource-variable/nunito/wght.css';
+
+/* Touching anything for long mustn't select it, drag it or open a menu */
+.routines {
+  font-family: 'Nunito Variable', ui-rounded, sans-serif;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.routines img {
+  pointer-events: none;
+}
+
+/* Colours of the Skylight Buddy */
+.routines[data-palette='morning'] {
+  --surround: #ffffff;
+  --panel: #fde08d;
+  --card: #fdf0c9;
+  --picture: #fffdf5;
+  --ink: #6b5628;
+  --strip: #fbe7ad;
+  --ring: #f0a04b;
+  --tick-border: #e6cf8c;
+  --back: #ffe9dc;
+  --back-ink: #e08a52;
+}
+
+.routines[data-palette='night'] {
+  --surround: #1c2444;
+  --panel: #8fa3e8;
+  --card: #c3cef7;
+  --picture: #eef1ff;
+  --ink: #27336a;
+  --strip: #2f3a68;
+  --ring: #ffffff;
+  --tick-border: #9fb0ee;
+  --back: #2f3a68;
+  --back-ink: #c4cffa;
+}
+
+@keyframes routines-pop {
+  from {
+    transform: scale(0);
+  }
+}
+
+@keyframes routines-burst {
+  from {
+    transform: scale(0.2);
+  }
+  60% {
+    opacity: 1;
+    transform: translate(var(--x), var(--y)) scale(1) rotate(90deg);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--x), calc(var(--y) + 40px)) scale(0.3) rotate(120deg);
+  }
+}
+
+@keyframes routines-fall {
+  to {
+    transform: translate(var(--drift), 110vh) rotate(var(--spin));
+  }
+}
+
+@keyframes routines-bob {
+  50% {
+    transform: translateY(-14px);
+  }
+}
+
+@keyframes routines-twinkle {
+  from,
+  to {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+}

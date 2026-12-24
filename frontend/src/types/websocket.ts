@@ -1,3 +1,5 @@
+import type { Routines } from '../routines/items'
+
 // Sonos types
 export interface TrackInfo {
   title: string
@@ -48,6 +50,11 @@ export interface FeaturesMessage {
   stopPending: boolean
 }
 
+export interface RoutinesMessage {
+  type: 'routines'
+  routines: Routines
+}
+
 export interface WriteCompleteMessage {
   type: 'write_complete'
   success: boolean
@@ -65,6 +72,7 @@ export type WebSocketMessage =
   | CardReadMessage
   | SonosStateMessage
   | FeaturesMessage
+  | RoutinesMessage
   | WriteCompleteMessage
   | ErrorMessage
 
