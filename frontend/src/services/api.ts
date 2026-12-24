@@ -40,6 +40,9 @@ export const deleteCard = (id: string) => request(cardPath(id), 'DELETE')
 export const tapCard = (id: string) =>
   request<{ ok: boolean; message: string }>(`${cardPath(id)}/tap`, 'POST')
 
+export const getFeatures = async () =>
+  (await request<{ features: Feature[] }>('/api/features')).features
+
 export const setFeature = ({ id, enabled }: { id: string; enabled: boolean }) =>
   request<{ features: Feature[]; warnings: string[] }>(
     `/api/features/${encodeURIComponent(id)}`,

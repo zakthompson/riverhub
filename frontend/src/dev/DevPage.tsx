@@ -1,5 +1,6 @@
 import { AppPreview } from './AppPreview'
 import { CardList } from './CardList'
+import { Features } from './Features'
 import { SpeakerPicker } from './SpeakerPicker'
 import { TapStatus } from './TapStatus'
 
@@ -12,6 +13,7 @@ export function DevPage() {
       </main>
       <aside className="flex min-h-0 flex-1 flex-col gap-6 bg-slate-800 p-6 lg:w-96 lg:flex-none">
         <SpeakerPicker />
+        <Features />
         <CardList />
       </aside>
     </div>

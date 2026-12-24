@@ -15,6 +15,7 @@ Tap an RFID card, and RiverHub reads the playlist URL, plays it on a Sonos speak
 - ✅ Universal development script (Pi + dev machine)
 - ✅ Media controls and clock UI
 - ✅ Kiosk deployment, speaker outage detection and recovery
+- ✅ Morning and night routines (switched off until turned on in Settings)
 
 ## Quick Start
 
@@ -58,10 +59,13 @@ Access at:
 On a dev machine, `./dev.sh` serves a page that stands in for the hub, so you can
 work without the Pi, the cards or a speaker: http://localhost:5173/dev.html
 
-- **Preview:** the real app at the hub's 1280x720, scaled to fit. Clicks are taps.
+- **Preview:** the real app at the hub's 1280x720, scaled to fit. Clicks are taps, and
+  dragging is swiping.
 - **Speaker:** any Sonos speaker in the house, or None, which pretends to play.
   Speakers in `PROTECTED_SPEAKERS` need confirmation, and nothing plays on a
   speaker that is grouped with one.
+- **Features:** the same switches as the phone page's Settings, saved only on your
+  machine. The phone page, linked beside them, edits the routines.
 - **Cards:** pull them from the real hub, or add, edit and remove your own. Changes
   are saved to your local `backend/card-mappings.json` and never sent to the hub.
 - **Tap:** goes through the same code as a real card, and really plays if a speaker
@@ -79,6 +83,7 @@ Open http://riverhub.local:8765/remote on a phone connected to the home network 
 - **Manage cards:** edit, delete, or add one. To add a card, tap it on the hub when
   asked, because only the hub's reader can see its ID.
 - **Tap a card remotely.** It does exactly what a real tap does.
+- **Set up routines:** choose each one's items and drag them into order.
 - **Switch features on and off** in Settings (see [Feature Switches](#feature-switches)).
 - **Change the speaker** in Settings. The hub stops the music on the old speaker, and
   keeps using the new one after a restart. The page's header shows which one is in use.
@@ -90,6 +95,19 @@ In development it is at http://localhost:5173/remote.html. To try it on a phone,
 the "Network" address that Vite prints, followed by `/remote.html`. There it also offers
 the simulated speaker, but not the `PROTECTED_SPEAKERS`, and forgets the choice when
 `./dev.sh` stops.
+
+### Routines
+
+With Routines switched on, a dock under the clock opens two checklists, Morning and
+Night. River checks off picture cards one at a time: tap to check, "Skip for now" or
+swipe to move on. Skipped cards come round again, and checking them all ends in a
+celebration. Only the back arrow leaves, and it resets the routine.
+
+The phone page decides which items each routine has. They are saved in
+`backend/settings.json` as IDs. A change applies the next time a routine is started.
+
+To add an item, put a 256x256 PNG in `frontend/src/routines/images/` and add it to
+`ITEMS` in `frontend/src/routines/items.ts`. The pictures' license is beside them.
 
 ### Feature Switches
 
@@ -108,6 +126,13 @@ To add a feature:
    `useHubState()`.
 
 It then appears in Settings by itself.
+
+### Tests
+
+```bash
+cd backend && venv/bin/python -m pytest
+cd frontend && npm test
+```
 
 ### Remote Development (Optional)
 
@@ -193,6 +218,7 @@ This allows manual testing with real RFID cards without constant committing/pull
 - **Vite** - Build tool
 - **Tailwind CSS** - Styling
 - **TanStack Query** - Server state on the phone and dev pages
+- **Vitest** - Unit tests
 
 ### Development
 - **ESLint** + **Prettier** - Code quality

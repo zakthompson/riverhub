@@ -65,7 +65,7 @@ export function EditRoutine({ id, itemIds, onSave, onClose, errors }: EditRoutin
   return (
     <Sheet title={ROUTINE_NAMES[id]} onClose={onClose}>
       {/* Stays in sight, as the list is longer than the screen */}
-      <div className="sticky top-0 z-10 bg-slate-950">
+      <div className="sticky top-0 z-10 bg-slate-950 empty:hidden">
         <ErrorText errors={errors} />
       </div>
       <section className="flex flex-col gap-2">
