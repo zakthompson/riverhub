@@ -10,9 +10,11 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "type-check": "tsc -b --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/nunito": "^5.3.1",
     "@tanstack/react-query": "^5.108.9",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
@@ -35,7 +37,8 @@
     "tailwindcss": "^4.1.18",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
-    "vite": "^7.2.4"
+    "vite": "^7.2.4",
+    "vitest": "^3.2.7"
   },
   "lint-staged": {
     "*.{ts,tsx}": [
