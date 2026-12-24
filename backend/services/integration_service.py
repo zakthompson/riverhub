@@ -9,6 +9,7 @@ from fastapi import WebSocket
 from .card_mapping_service import CardMapping, CardMappingService
 from .feature_service import MUSIC, FeatureService
 from .rfid_service import RFIDService
+from .routine_service import RoutineService
 from .settings_service import SettingsNotSavedError
 from .sonos_service import (
     ACTIVE_STATES,
@@ -52,12 +53,14 @@ class IntegrationService:
         sonos: SonosService,
         card_mappings: CardMappingService,
         features: FeatureService,
+        routines: RoutineService,
         ws_manager: WebSocketManager,
     ):
         self.rfid = rfid
         self.sonos = sonos
         self.card_mappings = card_mappings
         self.features = features
+        self.routines = routines
         self.ws_manager = ws_manager
         # The card that started the current music, if a card did, and what it played
         self._played_card: Optional[Tuple[str, Union[str, dict]]] = None
@@ -172,6 +175,16 @@ class IntegrationService:
             await self._broadcast_features()
         return warnings
 
+    async def set_routine(self, routine_id: str, items: List[str]) -> List[str]:
+        """Replace a routine's items. Returns anything that didn't go to plan."""
+        warnings = []
+        try:
+            self.routines.set_items(routine_id, items)
+        except SettingsNotSavedError:
+            warnings.append(SAVE_FAILED)
+        await self.ws_manager.broadcast(self._routines_message())
+        return warnings
+
     async def _stop_music_if_off(self) -> None:
         """Stop the speaker if Music is off, or leave that pending if it can't be"""
         was_pending = self._stop_pending
@@ -232,12 +245,16 @@ class IntegrationService:
             "stopPending": self._stop_pending,
         }
 
+    def _routines_message(self) -> Dict[str, Any]:
+        return {"type": "routines", "routines": self.routines.describe()}
+
     async def _broadcast_features(self) -> None:
         await self.ws_manager.broadcast(self._features_message())
 
     async def send_current_state(self, websocket: WebSocket) -> None:
         """Bring a newly connected page up to date without waiting for a change"""
         await self.ws_manager.send_personal(self._features_message(), websocket)
+        await self.ws_manager.send_personal(self._routines_message(), websocket)
         if self._last_speaker_message:
             await self.ws_manager.send_personal(self._last_speaker_message, websocket)
 

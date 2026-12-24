@@ -5,6 +5,7 @@ import pytest
 from services.card_mapping_service import CardMapping
 from services.feature_service import FEATURES, MUSIC, Feature, FeatureService
 from services.integration_service import IntegrationService, TapResult
+from services.routine_service import RoutineService
 from services.settings_service import SettingsNotSavedError, SettingsService
 from services.sonos_service import SonosState, SpeakerUnreachableError
 
@@ -107,14 +108,20 @@ def sockets():
 
 
 @pytest.fixture
-def features(tmp_path):
-    settings = SettingsService(str(tmp_path / "settings.json"))
+def settings(tmp_path):
+    return SettingsService(str(tmp_path / "settings.json"))
+
+
+@pytest.fixture
+def features(settings):
     return FeatureService(settings, (*FEATURES, LIGHTS))
 
 
 @pytest.fixture
-def service(sonos, sockets, features):
-    return IntegrationService(FakeRfid(), sonos, FakeMappings(), features, sockets)
+def service(sonos, sockets, features, settings):
+    return IntegrationService(
+        FakeRfid(), sonos, FakeMappings(), features, RoutineService(settings), sockets
+    )
 
 
 @pytest.fixture
@@ -355,12 +362,16 @@ def test_other_messages_still_work_while_music_is_off(set_music, send, sockets):
 
 def test_a_new_page_gets_the_current_state_at_once(service, report, sockets):
     asyncio.run(service.send_current_state(None))
-    assert [m["type"] for m in sockets.messages] == ["features"]
+    assert [m["type"] for m in sockets.messages] == ["features", "routines"]
     report(is_reachable=True)
     sockets.messages.clear()
     asyncio.run(service.send_current_state(None))
-    assert [m["type"] for m in sockets.messages] == ["features", "sonos_state"]
-    assert sockets.messages[1]["volume"] == 14
+    assert [m["type"] for m in sockets.messages] == [
+        "features",
+        "routines",
+        "sonos_state",
+    ]
+    assert sockets.messages[2]["volume"] == 14
 
 
 @pytest.fixture
@@ -444,3 +455,23 @@ def test_switching_speaker_waits_for_a_tap_that_is_still_starting(service, sonos
 
     asyncio.run(scenario())
     assert sonos.commands == ["stop", "select Office"]
+
+
+def test_a_changed_routine_is_sent_to_every_page(service, sockets):
+    warnings = asyncio.run(service.set_routine("night", ["bath", "pray"]))
+    assert warnings == []
+    assert sockets.messages == [
+        {"type": "routines", "routines": {"morning": [], "night": ["bath", "pray"]}}
+    ]
+
+
+def test_a_routine_that_cannot_be_saved_still_changes(
+    service, sockets, settings, monkeypatch
+):
+    def fail(key, value):
+        raise SettingsNotSavedError("disk full")
+
+    monkeypatch.setattr(settings, "save", fail)
+    warnings = asyncio.run(service.set_routine("night", ["bath"]))
+    assert "undone when the hub restarts" in warnings[0]
+    assert sockets.messages[-1]["routines"]["night"] == ["bath"]

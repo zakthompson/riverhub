@@ -74,6 +74,7 @@ def test_cards_can_be_added_listed_and_deleted(client):
 def test_websocket_messages_reach_the_services(client):
     with client.websocket_connect("/ws") as websocket:
         assert websocket.receive_json()["type"] == "features"
+        assert websocket.receive_json()["type"] == "routines"
         websocket.send_json({"type": "write_request", "data": "x"})
         assert websocket.receive_json() == {"type": "write_complete", "success": True}
 
@@ -169,6 +170,40 @@ def test_pages_get_the_features_on_connecting(client):
         message = websocket.receive_json()
     assert message["type"] == "features"
     assert message["features"][0]["id"] == "music"
+
+
+def set_night(client, items, **options):
+    return client.put("/api/routines/night", json={"items": items}, **options)
+
+
+def test_pages_get_the_routines_on_connecting(client):
+    set_night(client, ["bath"])
+    with client.websocket_connect("/ws") as websocket:
+        websocket.receive_json()
+        assert websocket.receive_json() == {
+            "type": "routines",
+            "routines": {"morning": [], "night": ["bath"]},
+        }
+
+
+def test_routines_stay_off_until_switched_on(client):
+    features = client.get("/api/features").json()["features"]
+    assert [f["enabled"] for f in features if f["id"] == "routines"] == [False]
+
+
+def test_a_routine_can_be_changed(client):
+    assert set_night(client, ["bath", "pray"]).json() == {
+        "routines": {"morning": [], "night": ["bath", "pray"]},
+        "warnings": [],
+    }
+
+
+def test_unusable_routine_changes_are_refused(client):
+    reply = client.put("/api/routines/afternoon", json={"items": []})
+    assert reply.status_code == 404
+    assert set_night(client, ["bath", "bath"]).status_code == 422
+    assert set_night(client, "bath").status_code == 422
+    assert set_night(client, ["bath"], headers=ELSEWHERE).status_code == 403
 
 
 def test_other_websites_cannot_control_the_hub(client):

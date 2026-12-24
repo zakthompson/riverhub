@@ -3,7 +3,7 @@ import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
 
 from fastapi import (
@@ -26,6 +26,7 @@ from services.rfid_service import RFIDService
 from services.sonos_service import SonosService, SpeakerUnreachableError
 from services.card_mapping_service import CardMappingService
 from services.feature_service import FeatureService
+from services.routine_service import RoutineService
 from services.settings_service import SettingsService
 from services.websocket_service import WebSocketManager
 from services.integration_service import IntegrationService
@@ -66,6 +67,7 @@ class Services:
     sonos: SonosService
     card_mappings: CardMappingService
     features: FeatureService
+    routines: RoutineService
     ws_manager: WebSocketManager
     integration: IntegrationService
 
@@ -100,6 +102,10 @@ class CardMappingCreate(BaseModel):
 
 class FeatureUpdate(BaseModel):
     enabled: bool
+
+
+class RoutineUpdate(BaseModel):
+    items: List[str]
 
 
 class SpeakerUpdate(BaseModel):
@@ -206,6 +212,22 @@ async def update_feature(
     except KeyError:
         raise HTTPException(404, f"Feature {feature_id} not found")
     return {"features": services.features.describe(), "warnings": warnings}
+
+
+@router.put("/api/routines/{routine_id}")
+async def update_routine(
+    routine_id: str,
+    update: RoutineUpdate,
+    services: Services = Depends(get_services),
+):
+    """Replace a routine's items"""
+    try:
+        warnings = await services.integration.set_routine(routine_id, update.items)
+    except KeyError:
+        raise HTTPException(404, f"Routine {routine_id} not found")
+    except ValueError as error:
+        raise HTTPException(422, str(error))
+    return {"routines": services.routines.describe(), "warnings": warnings}
 
 
 @router.get("/api/speakers")
@@ -342,15 +364,16 @@ def create_app(
 
         settings = SettingsService(settings_file)
         features = FeatureService(settings)
+        routines = RoutineService(settings)
 
         rfid = create_rfid()
         sonos = create_sonos(card_mappings, settings)
         ws_manager = WebSocketManager()
         integration = IntegrationService(
-            rfid, sonos, card_mappings, features, ws_manager
+            rfid, sonos, card_mappings, features, routines, ws_manager
         )
         app.state.services = Services(
-            rfid, sonos, card_mappings, features, ws_manager, integration
+            rfid, sonos, card_mappings, features, routines, ws_manager, integration
         )
         await integration.setup()
 

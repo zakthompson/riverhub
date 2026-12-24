@@ -7,6 +7,7 @@ from .settings_service import SettingsService
 logger = logging.getLogger(__name__)
 
 MUSIC = "music"
+ROUTINES = "routines"
 FEATURES_SETTING = "features"
 
 
@@ -29,6 +30,11 @@ FEATURES: Tuple[Feature, ...] = (
         description="Cards that play music, and the playback controls",
         card_types=frozenset({"sonos"}),
         enabled_by_default=True,
+    ),
+    Feature(
+        id=ROUTINES,
+        name="Routines",
+        description="Morning and night checklists, opened from the clock",
     ),
 )
 
