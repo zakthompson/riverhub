@@ -1,3 +1,4 @@
+import type { RoutineId, Routines } from '../routines/items'
 import type { Feature } from '../types/websocket'
 
 export interface Card {
@@ -45,6 +46,9 @@ export const setFeature = ({ id, enabled }: { id: string; enabled: boolean }) =>
     'PUT',
     { enabled }
   )
+
+export const setRoutine = ({ id, items }: { id: RoutineId; items: string[] }) =>
+  request<{ routines: Routines; warnings: string[] }>(`/api/routines/${id}`, 'PUT', { items })
 
 export const getSpeakers = async () =>
   (await request<{ speakers: string[] }>('/api/speakers')).speakers

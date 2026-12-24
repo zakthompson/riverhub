@@ -3,19 +3,27 @@ import { useMutation } from '@tanstack/react-query'
 import { Icon } from '../components/Icon'
 import { useHubMessages } from '../hooks/useHubMessages'
 import { useHubState } from '../hooks/useHubState'
+import type { RoutineId } from '../routines/items'
 import { selectSpeaker, setFeature, type Card } from '../services/api'
 import { AddCard } from './AddCard'
 import { CardList } from './CardList'
 import { EditCard } from './EditCard'
+import { EditRoutine } from './EditRoutine'
 import { NowPlaying } from './NowPlaying'
+import { RoutineList } from './RoutineList'
 import { StopWarning } from './StopWarning'
 import { Settings } from './Settings'
 import { useNotice } from './useNotice'
+import { useRoutineEdits } from './useRoutineEdits'
 
-type OpenSheet = { name: 'settings' } | { name: 'add' } | { name: 'edit'; card: Card }
+type OpenSheet =
+  | { name: 'settings' }
+  | { name: 'add' }
+  | { name: 'edit'; card: Card }
+  | { name: 'routine'; id: RoutineId }
 
 export function RemotePage() {
-  const { speaker, features, isStopPending } = useHubState()
+  const { speaker, features, routines: savedRoutines, isStopPending } = useHubState()
   const [sheet, setSheet] = useState<OpenSheet | null>(null)
   const [newCardId, setNewCardId] = useState<string | null>(null)
   const [notice, showNotice] = useNotice()
@@ -27,6 +35,11 @@ export function RemotePage() {
   }
   const switchFeature = useMutation({ mutationFn: setFeature, ...noticeProblems })
   const switchSpeaker = useMutation({ mutationFn: selectSpeaker, ...noticeProblems })
+
+  const { routines, saveRoutine, problems, forgetProblems } = useRoutineEdits(
+    savedRoutines,
+    showNotice
+  )
 
   const isAdding = sheet?.name === 'add'
 
@@ -86,6 +99,17 @@ export function RemotePage() {
         </div>
       )}
 
+      {routines && (
+        <RoutineList
+          routines={routines}
+          features={features}
+          onEdit={(id) => {
+            forgetProblems()
+            setSheet({ name: 'routine', id })
+          }}
+        />
+      )}
+
       <CardList
         features={features}
         onAdd={() => setSheet({ name: 'add' })}
@@ -116,6 +140,15 @@ export function RemotePage() {
             error,
             ...(data?.warnings ?? []).map((warning) => new Error(warning)),
           ])}
+        />
+      )}
+      {sheet?.name === 'routine' && (
+        <EditRoutine
+          id={sheet.id}
+          itemIds={routines && routines[sheet.id]}
+          onSave={(items) => saveRoutine(sheet.id, items)}
+          onClose={closeSheet}
+          errors={problems}
         />
       )}
       {isAdding && <AddCard cardId={newCardId} onClose={finishAdding} />}
